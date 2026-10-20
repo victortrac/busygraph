@@ -107,7 +107,7 @@ func onReady() {
 }
 
 func updateMenuStats(t *tracker.Tracker, mKeys, mKPM, mMouse *systray.MenuItem) {
-	stats := t.GetStats("24h")
+	stats := t.GetMenuStats()
 
 	// Format keystrokes with comma separator
 	mKeys.SetTitle(fmt.Sprintf("Keys: %s", formatNumber(stats.Total)))

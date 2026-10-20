@@ -3,24 +3,21 @@
 package hook
 
 import (
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
+	"time"
 
 	evdev "github.com/holoplot/go-evdev"
 	"github.com/victortrac/busygraph/internal/tracker"
 )
 
-var (
-	mu      sync.Mutex
-	devices []*evdev.InputDevice
-	wg      sync.WaitGroup
-
-	// Virtual cursor position for relative mouse → absolute coordinate conversion.
-	cursorX, cursorY int16
-)
+var capture = newInputCapture("/dev/input", func(path string) (inputDevice, error) {
+	// Nonblocking files let Close interrupt an idle device's pending read.
+	return evdev.OpenWithFlags(path, os.O_RDONLY|syscall.O_NONBLOCK)
+})
 
 // keycodeMap maps evdev key codes to the string labels used by the tracker.
 // Modifiers are intentionally excluded (matching gohook behavior where they
@@ -80,67 +77,168 @@ const (
 	kindMouse
 )
 
-// Start opens all keyboard and mouse evdev devices and begins tracking input.
-func Start(t *tracker.Tracker) {
-	log.Println("Starting evdev input capture...")
+type inputDevice interface {
+	ReadOne() (*evdev.InputEvent, error)
+	Close() error
+	Name() (string, error)
+	CapableTypes() []evdev.EvType
+	CapableEvents(evdev.EvType) []evdev.EvCode
+}
 
-	matches, err := filepath.Glob("/dev/input/event*")
-	if err != nil {
-		log.Fatalf("Failed to list /dev/input/event* devices: %v", err)
-	}
+type activityTracker interface {
+	Increment(string)
+	TrackMouseClick(string)
+	TrackMouseScroll(int16)
+	TrackMouseDelta(int32, int32)
+}
 
-	var opened int
-	for _, path := range matches {
-		dev, err := evdev.Open(path)
-		if err != nil {
-			if os.IsPermission(err) {
-				log.Fatalf("Permission denied opening %s. Add your user to the 'input' group:\n  sudo usermod -aG input $USER\nthen log out and back in.", path)
-			}
-			continue // skip devices we can't open
+type watchedDevice struct {
+	info os.FileInfo
+	dev  inputDevice // nil for devices without keyboard or mouse capabilities
+	once sync.Once
+}
+
+func (d *watchedDevice) close() {
+	d.once.Do(func() {
+		if d.dev != nil {
+			d.dev.Close()
 		}
+	})
+}
 
+type inputCapture struct {
+	dir      string
+	open     func(string) (inputDevice, error)
+	mu       sync.Mutex
+	devices  map[string]*watchedDevice
+	failures map[string]string
+	wg       sync.WaitGroup
+	done     chan struct{}
+	stopOnce sync.Once
+}
+
+func newInputCapture(dir string, open func(string) (inputDevice, error)) *inputCapture {
+	return &inputCapture{
+		dir: dir, open: open,
+		devices: make(map[string]*watchedDevice), failures: make(map[string]string),
+		done: make(chan struct{}),
+	}
+}
+
+// Start watches for new and reconnected devices for the lifetime of the app.
+func Start(t *tracker.Tracker) {
+	capture.run(t)
+}
+
+func (c *inputCapture) run(t activityTracker) {
+	log.Println("Starting evdev input capture with device discovery...")
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	defer c.closeDevices()
+	for {
+		select {
+		case <-c.done:
+			return
+		default:
+		}
+		c.scan(t)
+		select {
+		case <-c.done:
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// scan compares file identities as event numbers can be reused on reconnect.
+func (c *inputCapture) scan(t activityTracker) {
+	matches, err := filepath.Glob(filepath.Join(c.dir, "event*"))
+	if err != nil {
+		log.Printf("Failed to list input devices: %v", err)
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for path, d := range c.devices {
+		info, err := os.Stat(path)
+		if err != nil || !os.SameFile(info, d.info) {
+			delete(c.devices, path)
+			d.close()
+		}
+	}
+	for _, path := range matches {
+		if _, ok := c.devices[path]; ok {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		dev, err := c.open(path)
+		if err != nil {
+			if c.failures[path] != err.Error() {
+				log.Printf("Cannot open input device %s (will retry): %v", path, err)
+				if os.IsPermission(err) {
+					log.Println("Input capture requires membership in the 'input' group; log out and back in after adding it.")
+				}
+				c.failures[path] = err.Error()
+			}
+			continue
+		}
+		delete(c.failures, path)
+		// Avoid remembering a stale identity if the node changed during open.
+		if current, err := os.Stat(path); err != nil || !os.SameFile(info, current) {
+			dev.Close()
+			continue
+		}
 		kind := classifyDevice(dev)
+		d := &watchedDevice{info: info}
+		c.devices[path] = d
 		if kind == 0 {
 			dev.Close()
 			continue
 		}
-
+		d.dev = dev
 		name, _ := dev.Name()
 		log.Printf("Opened %s: %s (keyboard=%v mouse=%v)",
 			path, name, kind&kindKeyboard != 0, kind&kindMouse != 0)
-
-		mu.Lock()
-		devices = append(devices, dev)
-		mu.Unlock()
-
-		wg.Add(1)
-		go readLoop(dev, kind, t)
-		opened++
+		c.wg.Add(1)
+		go c.readDevice(path, d, kind, t)
 	}
-
-	if opened == 0 {
-		log.Fatalf("No usable input devices found. Make sure you have permission to read /dev/input/event* devices.\n  sudo usermod -aG input $USER")
-	}
-
-	// Block until all device goroutines exit (i.e. Stop() is called).
-	wg.Wait()
 }
 
-// Stop closes all open devices, which causes ReadOne() to return an error
-// and the goroutines to exit.
-func Stop() {
-	mu.Lock()
-	defer mu.Unlock()
-
-	for _, dev := range devices {
-		dev.Close()
+func (c *inputCapture) readDevice(path string, d *watchedDevice, kind deviceKind, t activityTracker) {
+	defer c.wg.Done()
+	err := readLoop(d.dev, kind, t)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	d.close()
+	// A replacement reader may already own the same path.
+	if c.devices[path] == d {
+		delete(c.devices, path)
+		log.Printf("Input device %s disconnected (will rescan): %v", path, err)
 	}
-	devices = nil
+}
+
+func (c *inputCapture) closeDevices() {
+	c.mu.Lock()
+	for path, d := range c.devices {
+		delete(c.devices, path)
+		d.close()
+	}
+	c.mu.Unlock()
+	c.wg.Wait()
+}
+
+// Stop also works when no devices are currently connected.
+func Stop() {
+	capture.stopOnce.Do(func() { close(capture.done) })
 }
 
 // classifyDevice checks capabilities to determine whether dev is a keyboard,
 // mouse, or both. Returns 0 if neither.
-func classifyDevice(dev *evdev.InputDevice) deviceKind {
+func classifyDevice(dev inputDevice) deviceKind {
 	var kind deviceKind
 
 	capableTypes := dev.CapableTypes()
@@ -174,16 +272,14 @@ func classifyDevice(dev *evdev.InputDevice) deviceKind {
 }
 
 // readLoop reads events from a single device until it is closed.
-func readLoop(dev *evdev.InputDevice, kind deviceKind, t *tracker.Tracker) {
-	defer wg.Done()
-
+func readLoop(dev inputDevice, kind deviceKind, t activityTracker) error {
 	// Per-SYN-frame accumulators for relative mouse movement.
 	var dx, dy int32
 
 	for {
 		ev, err := dev.ReadOne()
 		if err != nil {
-			return // device closed or error → exit goroutine
+			return err
 		}
 
 		switch ev.Type {
@@ -225,33 +321,9 @@ func readLoop(dev *evdev.InputDevice, kind deviceKind, t *tracker.Tracker) {
 		case evdev.EV_SYN:
 			// SYN_REPORT marks the end of an input frame.
 			if ev.Code == 0 && (dx != 0 || dy != 0) {
-				newX := clampInt16(int32(cursorX) + dx)
-				newY := clampInt16(int32(cursorY) + dy)
-				cursorX = newX
-				cursorY = newY
-				t.TrackMouseMove(newX, newY)
+				t.TrackMouseDelta(dx, dy)
 				dx, dy = 0, 0
 			}
 		}
-	}
-}
-
-func clampInt16(v int32) int16 {
-	switch {
-	case v > 32767:
-		// Wrap around to avoid getting stuck at the boundary.
-		return int16(v - 65536)
-	case v < -32768:
-		return int16(v + 65536)
-	default:
-		return int16(v)
-	}
-}
-
-func init() {
-	// Sanity-check: if /dev/input doesn't exist, give a helpful message.
-	if _, err := os.Stat("/dev/input"); os.IsNotExist(err) {
-		fmt.Fprintln(os.Stderr, "busygraph: /dev/input not found — evdev is not available on this system")
-		os.Exit(1)
 	}
 }

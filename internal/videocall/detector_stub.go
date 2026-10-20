@@ -12,6 +12,10 @@ func isMicrophoneActive() bool {
 	return false
 }
 
+func defaultDetectCallState() (bool, bool, []string) {
+	return false, false, nil
+}
+
 // getCameraUsers is a stub for unsupported platforms
 func getCameraUsers() []string {
 	return nil

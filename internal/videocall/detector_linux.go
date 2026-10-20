@@ -12,83 +12,71 @@ import (
 
 // isCameraActive checks if any camera device is currently in use on Linux.
 func isCameraActive() bool {
-	// Method 1: PipeWire — check for active video capture streams.
-	// On modern Linux (Arch, Fedora, Ubuntu 22.04+), browsers access cameras
-	// through the PipeWire camera portal rather than opening /dev/video*
-	// directly, so we need to ask PipeWire if any client is capturing video.
-	cmd := exec.Command("pw-dump")
-	if output, err := cmd.Output(); err == nil {
-		// "Stream/Input/Video" is the media.class for an active video capture
-		// stream (e.g. a browser's WebRTC camera feed). It only appears in
-		// pw-dump output when a client is actively capturing.
-		if strings.Contains(string(output), `"Stream/Input/Video"`) {
-			return true
+	cameraActive, _, _ := defaultDetectCallState()
+	return cameraActive
+}
+
+func defaultDetectCallState() (bool, bool, []string) {
+	seen := make(map[string]bool)
+	var callApps []string
+
+	addApp := func(name string) {
+		if name != "" && !seen[name] {
+			seen[name] = true
+			callApps = append(callApps, name)
 		}
 	}
 
-	// Method 2: Scan /proc for processes with /dev/video* fds open.
-	// Covers non-PipeWire systems and native apps that open V4L2 directly.
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return false
-	}
-	for _, entry := range entries {
-		pid := entry.Name()
-		if !entry.IsDir() || pid[0] < '0' || pid[0] > '9' {
-			continue
+	cameraActive := false
+
+	// PipeWire: one dump gives both active video state and application names.
+	if output, err := exec.Command("pw-dump").Output(); err == nil {
+		data := string(output)
+		if strings.Contains(data, `"Stream/Input/Video"`) {
+			cameraActive = true
 		}
-		fdDir := filepath.Join("/proc", pid, "fd")
-		fds, err := os.ReadDir(fdDir)
-		if err != nil {
-			continue
-		}
-		for _, fd := range fds {
-			target, err := os.Readlink(filepath.Join(fdDir, fd.Name()))
-			if err != nil {
-				continue
-			}
-			if strings.HasPrefix(target, "/dev/video") {
-				// Ignore system daemons that hold the device without streaming.
-				comm := readProcComm(pid)
-				if comm == "udevd" || comm == "systemd-udevd" {
-					continue
-				}
-				return true
-			}
+		for _, app := range parsePipeWireVideoUsers(data) {
+			addApp(app)
 		}
 	}
 
-	return false
+	// /proc covers non-PipeWire systems and native apps that open V4L2 directly.
+	procUsers, procCameraActive := scanProcVideoUsers()
+	if procCameraActive {
+		cameraActive = true
+	}
+	for _, app := range procUsers {
+		addApp(app)
+	}
+
+	micUsers, micActive := pulseAudioMicrophoneUsers()
+	for _, app := range micUsers {
+		if knownVideoCallApps[app] {
+			addApp(app)
+		}
+	}
+	if !micActive {
+		micActive = alsaMicrophoneActive()
+	}
+
+	return cameraActive, micActive, callApps
 }
 
 // isMicrophoneActive checks if any microphone is currently in use on Linux
 func isMicrophoneActive() bool {
-	// Try PulseAudio first (most common)
-	cmd := exec.Command("pactl", "list", "source-outputs")
-	output, err := cmd.Output()
-	if err == nil {
-		lines := strings.Split(string(output), "\n")
-		for _, line := range lines {
-			if strings.Contains(line, "Source Output #") {
-				return true
-			}
-		}
-	}
-
-	// Fallback: check ALSA devices
-	cmd = exec.Command("fuser", "-v", "/dev/snd/*")
-	output, _ = cmd.CombinedOutput()
-	if len(output) > 0 && !strings.Contains(string(output), "No such file") {
-		return true
-	}
-
-	return false
+	_, micActive, _ := defaultDetectCallState()
+	return micActive
 }
 
 // getCameraUsers returns a list of apps currently in a video call.
 // It checks both camera device usage and microphone usage (via PulseAudio/
 // PipeWire) because browser-based calls like Google Meet may only use the mic.
 func getCameraUsers() []string {
+	_, _, users := defaultDetectCallState()
+	return users
+}
+
+func scanProcVideoUsers() ([]string, bool) {
 	seen := make(map[string]bool)
 	var result []string
 
@@ -99,16 +87,11 @@ func getCameraUsers() []string {
 		}
 	}
 
-	// 1. Check PipeWire for apps capturing video.
-	cmd := exec.Command("pw-dump")
-	if output, err := cmd.Output(); err == nil {
-		for _, app := range parsePipeWireVideoUsers(string(output)) {
-			addApp(app)
-		}
+	cameraActive := false
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return result, false
 	}
-
-	// 2. Scan /proc for processes with /dev/video* fds (non-PipeWire / native apps).
-	entries, _ := os.ReadDir("/proc")
 	for _, entry := range entries {
 		pid := entry.Name()
 		if !entry.IsDir() || pid[0] < '0' || pid[0] > '9' {
@@ -129,22 +112,13 @@ func getCameraUsers() []string {
 				if comm == "udevd" || comm == "systemd-udevd" || comm == "" {
 					continue
 				}
+				cameraActive = true
 				addApp(mapLinuxProcessToApp(comm))
 			}
 		}
 	}
 
-	// 3. Check PulseAudio/PipeWire source-outputs (microphone users).
-	//    A browser or known call app using the mic is a strong signal for an
-	//    active video/audio call — this covers Google Meet, Zoom web, etc.
-	//    even when the camera is off.
-	for _, app := range getMicrophoneUsers() {
-		if knownVideoCallApps[app] {
-			addApp(app)
-		}
-	}
-
-	return result
+	return result, cameraActive
 }
 
 // readProcComm reads /proc/<pid>/comm and returns the trimmed process name.
@@ -158,8 +132,14 @@ func readProcComm(pid string) string {
 
 // getMicrophoneUsers returns a list of process names currently using the microphone
 func getMicrophoneUsers() []string {
+	users, _ := pulseAudioMicrophoneUsers()
+	return users
+}
+
+func pulseAudioMicrophoneUsers() ([]string, bool) {
 	result := make([]string, 0)
 	seen := make(map[string]bool)
+	active := false
 
 	// Try PulseAudio - parse source-outputs for application.name
 	cmd := exec.Command("pactl", "list", "source-outputs")
@@ -167,6 +147,9 @@ func getMicrophoneUsers() []string {
 	if err == nil {
 		lines := strings.Split(string(output), "\n")
 		for _, line := range lines {
+			if strings.Contains(line, "Source Output #") {
+				active = true
+			}
 			if strings.Contains(line, "application.name") {
 				// Extract app name from: application.name = "Firefox"
 				parts := strings.SplitN(line, "=", 2)
@@ -182,7 +165,13 @@ func getMicrophoneUsers() []string {
 		}
 	}
 
-	return result
+	return result, active
+}
+
+func alsaMicrophoneActive() bool {
+	cmd := exec.Command("fuser", "-v", "/dev/snd/*")
+	output, _ := cmd.CombinedOutput()
+	return len(output) > 0 && !strings.Contains(string(output), "No such file")
 }
 
 // parsePipeWireVideoUsers extracts app names from pw-dump JSON output by

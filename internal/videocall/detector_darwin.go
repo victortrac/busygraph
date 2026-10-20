@@ -186,6 +186,13 @@ func isMicrophoneActive() bool {
 	return C.isMicrophoneInUse() != 0
 }
 
+func defaultDetectCallState() (bool, bool, []string) {
+	cameraActive := isCameraActive()
+	micActive := isMicrophoneActive()
+	callApps := getCameraUsers()
+	return cameraActive, micActive, callApps
+}
+
 // getCameraUsers returns a list of apps currently using the camera
 func getCameraUsers() []string {
 	// Check for browser-based calls first (most accurate)

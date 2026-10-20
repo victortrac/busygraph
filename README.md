@@ -59,6 +59,9 @@ sudo usermod -aG input $USER
 ```
 Then log out and back in for the change to take effect.
 
+BusyGraph checks for input devices every two seconds, so Bluetooth and USB
+keyboards and mice are picked up automatically after connecting or reconnecting.
+
 ### Dashboard
 
 Click "Open Dashboard" in the system tray menu, or navigate to:

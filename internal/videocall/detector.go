@@ -14,6 +14,10 @@ type detector struct {
 	callback StateCallback
 }
 
+var detectCallState = defaultDetectCallState
+
+const idlePollBackoffFactor = 6
+
 // NewDetector creates a new video call detector
 func NewDetector() Detector {
 	return &detector{
@@ -57,18 +61,26 @@ func (d *detector) Start(pollInterval time.Duration) {
 	d.update()
 
 	go func() {
-		ticker := time.NewTicker(pollInterval)
-		defer ticker.Stop()
+		timer := time.NewTimer(nextPollInterval(pollInterval, d.IsInCall()))
+		defer timer.Stop()
 
 		for {
 			select {
 			case <-d.stopCh:
 				return
-			case <-ticker.C:
+			case <-timer.C:
 				d.update()
+				timer.Reset(nextPollInterval(pollInterval, d.IsInCall()))
 			}
 		}
 	}()
+}
+
+func nextPollInterval(activeInterval time.Duration, inCall bool) time.Duration {
+	if inCall {
+		return activeInterval
+	}
+	return activeInterval * idlePollBackoffFactor
 }
 
 // Stop halts the polling loop
@@ -83,13 +95,7 @@ func (d *detector) Stop() {
 
 // update refreshes the call state by checking all sources
 func (d *detector) update() {
-	// Check camera and microphone status using OS APIs (source of truth)
-	cameraActive := isCameraActive()
-	micActive := isMicrophoneActive()
-
-	// Always check for call apps (browser URLs, native call processes)
-	// This detects calls even before camera/mic is enabled
-	callApps := getCameraUsers() // This now checks browser URLs and native apps
+	cameraActive, micActive, callApps := detectCallState()
 
 	// Determine if we're in a call:
 	// - A video call app/browser tab is detected (browser on meet.google.com, Zoom CptHost, etc.)

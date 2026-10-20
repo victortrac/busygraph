@@ -51,9 +51,15 @@ type Stats struct {
 	Calendar             []TimePoint    `json:"calendar"` // Daily counts for the last year
 	Mouse                MouseStats     `json:"mouse"`
 	VideoCall            VideoCallState `json:"video_call"`
-	BusiestHour          int            `json:"busiest_hour"`            // 0-23, -1 if no data
-	BusiestDay           int            `json:"busiest_day"`             // 0=Sunday..6=Saturday, -1 if no data
+	BusiestHour          int            `json:"busiest_hour"` // 0-23, -1 if no data
+	BusiestDay           int            `json:"busiest_day"`  // 0=Sunday..6=Saturday, -1 if no data
 	AvgCallMinutesPerDay float64        `json:"avg_call_minutes_per_day"`
+}
+
+type MenuStats struct {
+	Total int        `json:"total"`
+	KPM   KPMStats   `json:"kpm"`
+	Mouse MouseStats `json:"mouse"`
 }
 
 type TypingStats struct {
@@ -63,11 +69,60 @@ type TypingStats struct {
 
 // Tracker maintains the state of keystrokes
 type Tracker struct {
-	mu       sync.Mutex
-	db       *sql.DB
-	dataDir  string
-	hostname string
-	attached map[string]string // filename -> SQL alias
+	mu                sync.Mutex
+	db                *sql.DB
+	dataDir           string
+	hostname          string
+	attached          map[string]string // filename -> SQL alias
+	pendingKeystrokes map[keystrokeBucket]int
+
+	// Read-query caches. The dashboard polls the stats endpoints every few
+	// seconds from one or more clients; these aggregate queries are expensive
+	// (full-history scans with per-row localtime conversion) and the underlying
+	// data changes slowly, so we memoize results with short TTLs. Cache hits
+	// avoid both the SQLite work and the global mutex, so they never block
+	// keystroke recording.
+	statsCache    *ttlCache[Stats]
+	vcStatsCache  *ttlCache[VideoCallStats]
+	calendarCache *ttlCache[[]TimePoint]
+	heatmapCache  *ttlCache[[]HeatmapPoint]
+}
+
+// ttlCache is a tiny key->value cache with per-call TTL. Computation runs
+// outside the cache lock so a slow query never blocks other keys.
+type ttlCache[T any] struct {
+	mu sync.Mutex
+	m  map[string]ttlEntry[T]
+}
+
+type ttlEntry[T any] struct {
+	val    T
+	expiry time.Time
+}
+
+func newTTLCache[T any]() *ttlCache[T] {
+	return &ttlCache[T]{m: make(map[string]ttlEntry[T])}
+}
+
+func (c *ttlCache[T]) getOrCompute(key string, ttl time.Duration, fn func() T) T {
+	c.mu.Lock()
+	if e, ok := c.m[key]; ok && time.Now().Before(e.expiry) {
+		c.mu.Unlock()
+		return e.val
+	}
+	c.mu.Unlock()
+
+	v := fn()
+
+	c.mu.Lock()
+	c.m[key] = ttlEntry[T]{val: v, expiry: time.Now().Add(ttl)}
+	c.mu.Unlock()
+	return v
+}
+
+type keystrokeBucket struct {
+	minute int64
+	key    string
 }
 
 // NewTracker creates a new Tracker instance and initializes DB
@@ -119,6 +174,21 @@ func NewTracker() *Tracker {
 	// Pin to 1 connection so ATTACH and TEMP VIEWs are visible to all queries.
 	db.SetMaxOpenConns(1)
 
+	// WAL keeps readers from blocking the periodic writer and is markedly
+	// cheaper than the default rollback journal (which fsyncs and rewrites a
+	// journal file on every commit). synchronous=NORMAL is safe under WAL and
+	// avoids an fsync per transaction. busy_timeout prevents transient
+	// SQLITE_BUSY errors from surfacing as failed flushes.
+	for _, pragma := range []string{
+		"PRAGMA journal_mode=WAL;",
+		"PRAGMA synchronous=NORMAL;",
+		"PRAGMA busy_timeout=5000;",
+	} {
+		if _, err := db.Exec(pragma); err != nil {
+			log.Printf("Failed to set %q: %v", pragma, err)
+		}
+	}
+
 	// Create tables
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS keystrokes (
@@ -146,10 +216,15 @@ func NewTracker() *Tracker {
 	}
 
 	t := &Tracker{
-		db:       db,
-		dataDir:  appDir,
-		hostname: hostname,
-		attached: make(map[string]string),
+		db:                db,
+		dataDir:           appDir,
+		hostname:          hostname,
+		attached:          make(map[string]string),
+		pendingKeystrokes: make(map[keystrokeBucket]int),
+		statsCache:        newTTLCache[Stats](),
+		vcStatsCache:      newTTLCache[VideoCallStats](),
+		calendarCache:     newTTLCache[[]TimePoint](),
+		heatmapCache:      newTTLCache[[]HeatmapPoint](),
 	}
 
 	t.refreshAttachedLocked()
@@ -319,17 +394,37 @@ func (t *Tracker) TrackMouseMove(x, y int16) {
 	lastMouseY = y
 }
 
+// TrackMouseDelta records relative motion directly, without a shared virtual
+// cursor that can overflow or race when multiple mice are connected.
+func (t *Tracker) TrackMouseDelta(dx, dy int32) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	mouseDist += math.Hypot(float64(dx), float64(dy))
+}
+
 func (t *Tracker) flushLoop() {
 	ticker := time.NewTicker(5 * time.Second)
 	for range ticker.C {
-		t.flushMouseMetrics()
+		t.Flush()
 	}
+}
+
+func (t *Tracker) Flush() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.flushKeystrokesLocked()
+	t.flushMouseMetricsLocked()
 }
 
 func (t *Tracker) flushMouseMetrics() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	t.flushMouseMetricsLocked()
+}
+
+func (t *Tracker) flushMouseMetricsLocked() {
 	bucket := time.Now().Truncate(time.Minute).Unix()
 
 	// Flush logic
@@ -359,30 +454,138 @@ func (t *Tracker) flushMouseMetrics() {
 	}
 }
 
+func (t *Tracker) flushKeystrokesLocked() {
+	if len(t.pendingKeystrokes) == 0 {
+		return
+	}
+
+	tx, err := t.db.Begin()
+	if err != nil {
+		log.Printf("Failed to begin keystroke flush: %v", err)
+		return
+	}
+
+	stmt, err := tx.Prepare(`
+		INSERT INTO keystrokes (minute, key_char, count) VALUES (?, ?, ?)
+		ON CONFLICT(minute, key_char) DO UPDATE SET count = count + excluded.count
+	`)
+	if err != nil {
+		tx.Rollback()
+		log.Printf("Failed to prepare keystroke flush: %v", err)
+		return
+	}
+
+	for bucket, count := range t.pendingKeystrokes {
+		if _, err := stmt.Exec(bucket.minute, bucket.key, count); err != nil {
+			stmt.Close()
+			tx.Rollback()
+			log.Printf("Failed to flush keystroke %q: %v", bucket.key, err)
+			return
+		}
+	}
+
+	if err := stmt.Close(); err != nil {
+		tx.Rollback()
+		log.Printf("Failed to close keystroke flush statement: %v", err)
+		return
+	}
+
+	if err := tx.Commit(); err != nil {
+		log.Printf("Failed to commit keystroke flush: %v", err)
+		return
+	}
+
+	clear(t.pendingKeystrokes)
+}
+
 // Increment increases the keystroke counter for a specific key
 func (t *Tracker) Increment(key string) {
 	// Update Prometheus (in-memory, ephemeral)
 	keystrokesTotal.WithLabelValues(key).Inc()
 
-	// Persist to DB
-	// Note: We use a simple UPSERT. For high throughput, batching would be better.
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	bucket := time.Now().Truncate(time.Minute).Unix()
-
-	_, err := t.db.Exec(`
-		INSERT INTO keystrokes (minute, key_char, count) VALUES (?, ?, 1)
-		ON CONFLICT(minute, key_char) DO UPDATE SET count = count + 1
-	`, bucket, key)
-	if err != nil {
-		log.Printf("Failed to persist keystroke: %v", err)
-	}
+	t.pendingKeystrokes[keystrokeBucket{minute: bucket, key: key}]++
 }
 
-func (t *Tracker) GetStats(timeRange string) Stats {
+func (t *Tracker) GetMenuStats() MenuStats {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
+	t.flushKeystrokesLocked()
+	t.flushMouseMetricsLocked()
+
+	now := time.Now()
+	nowUnix := now.Unix()
+	startTime := now.Add(-24 * time.Hour).Unix()
+
+	var stats MenuStats
+
+	t.db.QueryRow(`SELECT COALESCE(SUM(count), 0) FROM all_keystrokes WHERE minute >= ?`, startTime).Scan(&stats.Total)
+
+	minutes := float64(nowUnix-startTime) / 60.0
+	if minutes < 1 {
+		minutes = 1
+	}
+	stats.KPM.Avg = float64(stats.Total) / minutes
+
+	err := t.db.QueryRow(`
+		SELECT COALESCE(MAX(minute_total), 0) FROM (
+			SELECT SUM(count) as minute_total
+			FROM all_keystrokes
+			WHERE minute >= ?
+			GROUP BY minute
+		)
+	`, startTime).Scan(&stats.KPM.Max)
+	if err != nil {
+		stats.KPM.Max = 0
+	}
+
+	rowsMouse, err := t.db.Query(`
+		SELECT metric_name, SUM(value)
+		FROM all_mouse_metrics
+		WHERE minute >= ?
+		GROUP BY metric_name
+	`, startTime)
+	if err == nil {
+		defer rowsMouse.Close()
+		for rowsMouse.Next() {
+			var name string
+			var val float64
+			rowsMouse.Scan(&name, &val)
+			switch name {
+			case "clicks_left":
+				stats.Mouse.ClicksLeft = int(val)
+			case "clicks_right":
+				stats.Mouse.ClicksRight = int(val)
+			case "scroll":
+				stats.Mouse.Scroll = int(val)
+			case "distance":
+				stats.Mouse.Distance = val
+			}
+		}
+	}
+
+	return stats
+}
+
+// GetStats returns dashboard statistics for the given range. Results are cached
+// for a couple of seconds so frequent polling (and multiple dashboard clients)
+// collapse onto a single computation. Live video-call state is added by the
+// caller after this returns, so it is never stale.
+func (t *Tracker) GetStats(timeRange string) Stats {
+	return t.statsCache.getOrCompute(timeRange, 2*time.Second, func() Stats {
+		return t.computeStats(timeRange)
+	})
+}
+
+func (t *Tracker) computeStats(timeRange string) Stats {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	t.flushKeystrokesLocked()
 
 	stats := Stats{
 		Total:       0,
@@ -497,33 +700,15 @@ func (t *Tracker) GetStats(timeRange string) Stats {
 		stats.History[i], stats.History[j] = stats.History[j], stats.History[i]
 	}
 
-	// 4. Calendar (Fixed to 365 days)
-	calendarStart := now.AddDate(0, 0, -365).Unix()
-	rowsCal, err := t.db.Query(`
-		SELECT strftime('%Y-%m-%d', minute, 'unixepoch', 'localtime') as day, SUM(count)
-		FROM all_keystrokes
-		WHERE minute >= ?
-		GROUP BY day
-		ORDER BY day ASC
-	`, calendarStart)
-
-	if err == nil {
-		defer rowsCal.Close()
-		for rowsCal.Next() {
-			var dayStr string
-			var cnt int
-			rowsCal.Scan(&dayStr, &cnt)
-
-			// Parse the local date string to get a timestamp for Local Midnight
-			tLocal, err := time.ParseInLocation("2006-01-02", dayStr, time.Local)
-			if err == nil {
-				stats.Calendar = append(stats.Calendar, TimePoint{
-					Time:  tLocal.Unix(),
-					Count: cnt,
-				})
-			}
-		}
-	}
+	// 4. Calendar (Fixed to 365 days). This is the single most expensive part
+	// of GetStats — an unbounded scan with per-row localtime conversion — and
+	// it is identical across ranges and changes only slowly (just today's
+	// bucket grows). Cache it for a minute so the every-few-seconds polling
+	// doesn't recompute a year of history each time. t.mu is already held here,
+	// and the cached fn only touches t.db, so there is no re-entrant locking.
+	stats.Calendar = t.calendarCache.getOrCompute("calendar", time.Minute, func() []TimePoint {
+		return t.computeCalendarLocked(now)
+	})
 
 	// 5. Mouse Stats
 	// Need to aggregate by metric name over the selected time range
@@ -647,12 +832,48 @@ func (t *Tracker) GetStats(timeRange string) Stats {
 	return stats
 }
 
+// computeCalendarLocked returns daily keystroke totals for the last 365 days.
+// Callers must hold t.mu (it queries t.db directly).
+func (t *Tracker) computeCalendarLocked(now time.Time) []TimePoint {
+	calendar := make([]TimePoint, 0)
+	calendarStart := now.AddDate(0, 0, -365).Unix()
+	rows, err := t.db.Query(`
+		SELECT strftime('%Y-%m-%d', minute, 'unixepoch', 'localtime') as day, SUM(count)
+		FROM all_keystrokes
+		WHERE minute >= ?
+		GROUP BY day
+		ORDER BY day ASC
+	`, calendarStart)
+	if err != nil {
+		return calendar
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var dayStr string
+		var cnt int
+		rows.Scan(&dayStr, &cnt)
+
+		// Parse the local date string to get a timestamp for Local Midnight
+		tLocal, err := time.ParseInLocation("2006-01-02", dayStr, time.Local)
+		if err == nil {
+			calendar = append(calendar, TimePoint{Time: tLocal.Unix(), Count: cnt})
+		}
+	}
+	return calendar
+}
+
 type HeatmapPoint struct {
 	Timestamp int64   `json:"ts"`
 	Value     float64 `json:"value"`
 }
 
+// GetHeatmap returns the full-history activity heatmap. It is an unbounded scan
+// and the dashboard only refreshes it every 30s, so we cache it for 30s.
 func (t *Tracker) GetHeatmap() []HeatmapPoint {
+	return t.heatmapCache.getOrCompute("keystrokes", 30*time.Second, t.computeHeatmap)
+}
+
+func (t *Tracker) computeHeatmap() []HeatmapPoint {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -739,13 +960,13 @@ func boolToInt(b bool) int {
 
 // VideoCallStats contains aggregated video call statistics
 type VideoCallStats struct {
-	TotalMinutes     int            `json:"total_minutes"`      // Total minutes in calls
-	TotalCalls       int            `json:"total_calls"`        // Estimated number of calls
-	CameraMinutes    int            `json:"camera_minutes"`     // Minutes with camera on
-	MicrophoneMinutes int           `json:"microphone_minutes"` // Minutes with mic on
-	AppBreakdown     []AppCallStats `json:"app_breakdown"`      // Per-app breakdown
-	DailyMinutes     []TimePoint    `json:"daily_minutes"`      // Minutes per day
-	Heatmap          []HeatmapPoint `json:"heatmap"`            // Call activity heatmap
+	TotalMinutes      int            `json:"total_minutes"`      // Total minutes in calls
+	TotalCalls        int            `json:"total_calls"`        // Estimated number of calls
+	CameraMinutes     int            `json:"camera_minutes"`     // Minutes with camera on
+	MicrophoneMinutes int            `json:"microphone_minutes"` // Minutes with mic on
+	AppBreakdown      []AppCallStats `json:"app_breakdown"`      // Per-app breakdown
+	DailyMinutes      []TimePoint    `json:"daily_minutes"`      // Minutes per day
+	Heatmap           []HeatmapPoint `json:"heatmap"`            // Call activity heatmap
 }
 
 type AppCallStats struct {
@@ -754,7 +975,15 @@ type AppCallStats struct {
 }
 
 // GetVideoCallStats returns video call statistics for the given time range
+// GetVideoCallStats returns video call statistics for the given time range,
+// cached briefly to absorb frequent dashboard polling.
 func (t *Tracker) GetVideoCallStats(timeRange string) VideoCallStats {
+	return t.vcStatsCache.getOrCompute(timeRange, 2*time.Second, func() VideoCallStats {
+		return t.computeVideoCallStats(timeRange)
+	})
+}
+
+func (t *Tracker) computeVideoCallStats(timeRange string) VideoCallStats {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -861,9 +1090,14 @@ func (t *Tracker) GetVideoCallStats(timeRange string) VideoCallStats {
 	return stats
 }
 
-
 // GetVideoCallHeatmap returns heatmap data for video calls
+// GetVideoCallHeatmap returns full-history call heatmap data, refreshed by the
+// dashboard every 30s and cached for the same interval.
 func (t *Tracker) GetVideoCallHeatmap() []HeatmapPoint {
+	return t.heatmapCache.getOrCompute("videocall", 30*time.Second, t.computeVideoCallHeatmap)
+}
+
+func (t *Tracker) computeVideoCallHeatmap() []HeatmapPoint {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
