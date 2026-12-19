@@ -5,6 +5,7 @@ import "testing"
 func TestRelativeMouseDistanceIncludesFirstFrameAndLargeMotion(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	tr := NewTracker()
+	t.Cleanup(func() { _ = tr.Close() })
 	tr.TrackMouseDelta(3, 4)
 	tr.TrackMouseDelta(-3, -4)
 	tr.TrackMouseDelta(65536, 0)

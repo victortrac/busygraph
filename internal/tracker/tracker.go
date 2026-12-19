@@ -1,12 +1,15 @@
 package tracker
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,11 +21,40 @@ import (
 )
 
 var (
-	keystrokesTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+	keystrokesTotal = promauto.NewCounter(prometheus.CounterOpts{
 		Name: "busygraph_keystrokes_total",
-		Help: "The total number of keystrokes detected, partitioned by key",
-	}, []string{"key"})
+		Help: "Total number of keystrokes recorded.",
+	})
+	mouseDistanceTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "busygraph_mouse_distance_pixels_total",
+		Help: "Total mouse movement distance in pixels.",
+	})
+	mouseClicksTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "busygraph_mouse_clicks_total",
+		Help: "Total number of mouse clicks partitioned by button.",
+	}, []string{"button"})
+	mouseScrollTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "busygraph_mouse_scroll_units_total",
+		Help: "Total mouse scroll units recorded.",
+	})
+	videoCallInCall = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "busygraph_videocall_in_call",
+		Help: "Whether a video call is currently active (1 = in call, 0 = not in call).",
+	})
+	videoCallCameraActive = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "busygraph_videocall_camera_active",
+		Help: "Whether the camera is currently active during video call detection (1 = active, 0 = inactive).",
+	})
+	videoCallMicrophoneActive = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "busygraph_videocall_microphone_active",
+		Help: "Whether the microphone is currently active during video call detection (1 = active, 0 = inactive).",
+	})
 )
+
+func init() {
+	mouseClicksTotal.WithLabelValues("left")
+	mouseClicksTotal.WithLabelValues("right")
+}
 
 type KeyCount struct {
 	Key   string `json:"key"`
@@ -47,7 +79,7 @@ type Stats struct {
 	KPM                  KPMStats       `json:"kpm"`
 	Typing               TypingStats    `json:"typing"`
 	TopKeys              []KeyCount     `json:"top_keys"`
-	History              []TimePoint    `json:"history"`  // Last 60 minutes
+	History              []TimePoint    `json:"history"`  // Bucketed counts for selected range
 	Calendar             []TimePoint    `json:"calendar"` // Daily counts for the last year
 	Mouse                MouseStats     `json:"mouse"`
 	VideoCall            VideoCallState `json:"video_call"`
@@ -67,32 +99,66 @@ type TypingStats struct {
 	Backspaces        int     `json:"backspaces"`
 }
 
-// Tracker maintains the state of keystrokes
-type Tracker struct {
-	mu                sync.Mutex
-	db                *sql.DB
-	dataDir           string
-	hostname          string
-	attached          map[string]string // filename -> SQL alias
-	pendingKeystrokes map[keystrokeBucket]int
+type MouseStats struct {
+	Distance    float64 `json:"distance"`
+	ClicksLeft  int     `json:"clicks_left"`
+	ClicksRight int     `json:"clicks_right"`
+	Scroll      int     `json:"scroll"`
+}
 
-	// Read-query caches. The dashboard polls the stats endpoints every few
-	// seconds from one or more clients; these aggregate queries are expensive
-	// (full-history scans with per-row localtime conversion) and the underlying
-	// data changes slowly, so we memoize results with short TTLs. Cache hits
-	// avoid both the SQLite work and the global mutex, so they never block
-	// keystroke recording.
+type KPMStats struct {
+	Avg float64 `json:"avg"`
+	Max int     `json:"max"`
+}
+
+// Tracker maintains the state of keystrokes, mouse activity, and video calls.
+type Tracker struct {
+	// bufMu guards in-memory input buffers so OS input hooks never block on SQLite.
+	// Lock order: dbMu may acquire bufMu briefly; bufMu never acquires dbMu.
+	bufMu             sync.Mutex
+	pendingKeystrokes map[keystrokeBucket]int
+	mouseDist         float64
+	mouseClicksLeft   int
+	mouseClicksRight  int
+	mouseScroll       int
+	lastMouseX        int16
+	lastMouseY        int16
+	hasLastMouse      bool
+
+	// dbMu serializes SQLite writes, reads, and attached-DB view management.
+	dbMu            sync.Mutex
+	db              *sql.DB
+	dataDir         string
+	hostname        string
+	attached        map[string]string // filename -> SQL alias
+	viewRecreations int
+
+	stopCh    chan struct{}
+	wg        sync.WaitGroup
+	closeOnce sync.Once
+	closeErr  error
+
+	// Read-query caches. Cache hits and singleflight waiters avoid redundant
+	// SQLite scans during concurrent or frequent dashboard polling.
 	statsCache    *ttlCache[Stats]
 	vcStatsCache  *ttlCache[VideoCallStats]
 	calendarCache *ttlCache[[]TimePoint]
 	heatmapCache  *ttlCache[[]HeatmapPoint]
 }
 
-// ttlCache is a tiny key->value cache with per-call TTL. Computation runs
-// outside the cache lock so a slow query never blocks other keys.
+type inflightCall[T any] struct {
+	done chan struct{}
+	val  T
+}
+
+// ttlCache is a key->value cache with per-call TTL and per-key singleflight
+// deduplication. Computation runs outside the cache lock so a slow query never
+// blocks other keys.
 type ttlCache[T any] struct {
-	mu sync.Mutex
-	m  map[string]ttlEntry[T]
+	mu       sync.Mutex
+	m        map[string]ttlEntry[T]
+	inflight map[string]*inflightCall[T]
+	gen      uint64
 }
 
 type ttlEntry[T any] struct {
@@ -101,7 +167,10 @@ type ttlEntry[T any] struct {
 }
 
 func newTTLCache[T any]() *ttlCache[T] {
-	return &ttlCache[T]{m: make(map[string]ttlEntry[T])}
+	return &ttlCache[T]{
+		m:        make(map[string]ttlEntry[T]),
+		inflight: make(map[string]*inflightCall[T]),
+	}
 }
 
 func (c *ttlCache[T]) getOrCompute(key string, ttl time.Duration, fn func() T) T {
@@ -110,14 +179,51 @@ func (c *ttlCache[T]) getOrCompute(key string, ttl time.Duration, fn func() T) T
 		c.mu.Unlock()
 		return e.val
 	}
+	if call, ok := c.inflight[key]; ok {
+		c.mu.Unlock()
+		<-call.done
+		return call.val
+	}
+	call := &inflightCall[T]{done: make(chan struct{})}
+	gen := c.gen
+	c.inflight[key] = call
 	c.mu.Unlock()
+
+	completed := false
+	defer func() {
+		if !completed {
+			c.mu.Lock()
+			delete(c.inflight, key)
+			close(call.done)
+			c.mu.Unlock()
+		}
+	}()
 
 	v := fn()
 
 	c.mu.Lock()
-	c.m[key] = ttlEntry[T]{val: v, expiry: time.Now().Add(ttl)}
+	call.val = v
+	if c.gen == gen {
+		c.m[key] = ttlEntry[T]{val: v, expiry: time.Now().Add(ttl)}
+	}
+	delete(c.inflight, key)
+	close(call.done)
+	completed = true
 	c.mu.Unlock()
 	return v
+}
+
+func (c *ttlCache[T]) clear() {
+	c.mu.Lock()
+	c.gen++
+	clear(c.m)
+	c.mu.Unlock()
+}
+
+func (c *ttlCache[T]) size() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.m)
 }
 
 type keystrokeBucket struct {
@@ -125,7 +231,23 @@ type keystrokeBucket struct {
 	key    string
 }
 
-// NewTracker creates a new Tracker instance and initializes DB
+type mouseSnapshot struct {
+	dist        float64
+	clicksLeft  int
+	clicksRight int
+	scroll      int
+}
+
+func normalizeRange(timeRange, defaultRange string) string {
+	switch timeRange {
+	case "1h", "24h", "7d", "30d", "1y":
+		return timeRange
+	default:
+		return defaultRange
+	}
+}
+
+// NewTracker creates a new Tracker instance and initializes DB.
 func NewTracker() *Tracker {
 	// Determine data directory
 	dataDir := os.Getenv("XDG_DATA_HOME")
@@ -160,7 +282,7 @@ func NewTracker() *Tracker {
 			for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 				old := legacyPath + suffix
 				if _, err := os.Stat(old); err == nil {
-					os.Rename(old, hostPath+suffix)
+					_ = os.Rename(old, hostPath+suffix)
 				}
 			}
 		}
@@ -175,10 +297,9 @@ func NewTracker() *Tracker {
 	db.SetMaxOpenConns(1)
 
 	// WAL keeps readers from blocking the periodic writer and is markedly
-	// cheaper than the default rollback journal (which fsyncs and rewrites a
-	// journal file on every commit). synchronous=NORMAL is safe under WAL and
-	// avoids an fsync per transaction. busy_timeout prevents transient
-	// SQLITE_BUSY errors from surfacing as failed flushes.
+	// cheaper than the default rollback journal. synchronous=NORMAL is safe
+	// under WAL and avoids an fsync per transaction. busy_timeout prevents
+	// transient SQLITE_BUSY errors from surfacing as failed flushes.
 	for _, pragma := range []string{
 		"PRAGMA journal_mode=WAL;",
 		"PRAGMA synchronous=NORMAL;",
@@ -196,13 +317,13 @@ func NewTracker() *Tracker {
 			key_char TEXT,
 			count INTEGER,
 			PRIMARY KEY (minute, key_char)
-		);
+		) WITHOUT ROWID;
 		CREATE TABLE IF NOT EXISTS mouse_metrics (
 			minute INTEGER,
 			metric_name TEXT,
 			value REAL,
 			PRIMARY KEY (minute, metric_name)
-		);
+		) WITHOUT ROWID;
 		CREATE TABLE IF NOT EXISTS video_calls (
 			minute INTEGER PRIMARY KEY,
 			in_call INTEGER,
@@ -221,29 +342,68 @@ func NewTracker() *Tracker {
 		hostname:          hostname,
 		attached:          make(map[string]string),
 		pendingKeystrokes: make(map[keystrokeBucket]int),
+		stopCh:            make(chan struct{}),
 		statsCache:        newTTLCache[Stats](),
 		vcStatsCache:      newTTLCache[VideoCallStats](),
 		calendarCache:     newTTLCache[[]TimePoint](),
 		heatmapCache:      newTTLCache[[]HeatmapPoint](),
 	}
 
+	// Create initial views once, then attach any existing peer DBs (which will
+	// recreate views only if peers were actually attached).
+	t.recreateViews()
 	t.refreshAttachedLocked()
 
+	t.wg.Add(2)
 	go t.flushLoop()
 	go t.refreshLoop()
 	return t
 }
 
+// Close stops background loops, flushes buffered metrics, and closes the SQLite DB.
+// Calling Close multiple times is safe and returns the result of the first close.
+func (t *Tracker) Close() error {
+	t.closeOnce.Do(func() {
+		close(t.stopCh)
+		t.wg.Wait()
+		t.Flush()
+
+		t.dbMu.Lock()
+		t.closeErr = t.db.Close()
+		t.dbMu.Unlock()
+	})
+	return t.closeErr
+}
+
+func (t *Tracker) invalidateCaches() {
+	t.statsCache.clear()
+	t.vcStatsCache.clear()
+	t.calendarCache.clear()
+	t.heatmapCache.clear()
+}
+
 func (t *Tracker) refreshLoop() {
+	defer t.wg.Done()
 	ticker := time.NewTicker(30 * time.Second)
-	for range ticker.C {
-		t.refreshAttached()
+	defer ticker.Stop()
+	for {
+		select {
+		case <-t.stopCh:
+			return
+		case <-ticker.C:
+			select {
+			case <-t.stopCh:
+				return
+			default:
+			}
+			t.refreshAttached()
+		}
 	}
 }
 
 func (t *Tracker) refreshAttached() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.dbMu.Lock()
+	defer t.dbMu.Unlock()
 	t.refreshAttachedLocked()
 }
 
@@ -265,33 +425,33 @@ func (t *Tracker) refreshAttachedLocked() {
 		current[base] = true
 	}
 
+	changed := false
+
 	// Detach DBs whose files no longer exist
 	for fname, alias := range t.attached {
 		if !current[fname] {
-			_, err := t.db.Exec("DETACH DATABASE " + alias)
-			if err != nil {
+			if _, err := t.db.Exec("DETACH DATABASE " + alias); err != nil {
 				log.Printf("Failed to detach %s: %v", alias, err)
 			}
 			delete(t.attached, fname)
+			changed = true
 		}
 	}
 
 	// Attach new DB files
-	changed := false
 	for fname := range current {
 		if _, ok := t.attached[fname]; ok {
 			continue
 		}
 		alias := sanitizeAlias(fname)
 		path := filepath.Join(t.dataDir, fname)
-		_, err := t.db.Exec(fmt.Sprintf("ATTACH DATABASE ? AS %s", alias), path)
-		if err != nil {
+		if _, err := t.db.Exec(fmt.Sprintf("ATTACH DATABASE ? AS %s", alias), path); err != nil {
 			log.Printf("Failed to attach %s: %v", fname, err)
 			continue
 		}
 		if !hasExpectedTables(t.db, alias) {
 			log.Printf("Detaching %s: missing expected tables", fname)
-			t.db.Exec("DETACH DATABASE " + alias)
+			_, _ = t.db.Exec("DETACH DATABASE " + alias)
 			continue
 		}
 		t.attached[fname] = alias
@@ -299,26 +459,63 @@ func (t *Tracker) refreshAttachedLocked() {
 		log.Printf("Attached %s as %s", fname, alias)
 	}
 
-	if changed || len(t.attached) == 0 {
+	if changed {
 		t.recreateViews()
+		t.invalidateCaches()
 	}
 }
 
 func (t *Tracker) recreateViews() {
-	tables := []string{"keystrokes", "mouse_metrics", "video_calls"}
-	for _, table := range tables {
-		t.db.Exec("DROP VIEW IF EXISTS all_" + table)
+	t.viewRecreations++
 
-		parts := []string{"SELECT * FROM main." + table}
-		for _, alias := range t.attached {
-			parts = append(parts, "SELECT * FROM "+alias+"."+table)
+	aliases := make([]string, 0, len(t.attached))
+	for _, alias := range t.attached {
+		aliases = append(aliases, alias)
+	}
+	slices.Sort(aliases)
+
+	tableCols := map[string]string{
+		"keystrokes":    "minute, key_char, count",
+		"mouse_metrics": "minute, metric_name, value",
+		"video_calls":   "minute, in_call, camera_active, microphone_active, app",
+	}
+
+	for _, table := range []string{"keystrokes", "mouse_metrics"} {
+		_, _ = t.db.Exec("DROP VIEW IF EXISTS all_" + table)
+		cols := tableCols[table]
+		parts := make([]string, 0, 1+len(aliases))
+		parts = append(parts, "SELECT "+cols+" FROM main."+table)
+		for _, alias := range aliases {
+			parts = append(parts, "SELECT "+cols+" FROM "+alias+"."+table)
 		}
-
 		query := "CREATE TEMP VIEW all_" + table + " AS " + strings.Join(parts, " UNION ALL ")
-		_, err := t.db.Exec(query)
-		if err != nil {
+		if _, err := t.db.Exec(query); err != nil {
 			log.Printf("Failed to create view all_%s: %v", table, err)
 		}
+	}
+
+	// Deduplicate overlapping call minutes across federated peers so concurrent
+	// machines in the same call (or idle laptops detecting a call) never
+	// double-count TotalMinutes, CameraMinutes, MicrophoneMinutes, DailyMinutes,
+	// AvgCallMinutesPerDay, or GetVideoCallHeatmap.
+	_, _ = t.db.Exec("DROP VIEW IF EXISTS all_video_calls")
+	vcCols := tableCols["video_calls"]
+	var vcQuery string
+	if len(aliases) == 0 {
+		vcQuery = "CREATE TEMP VIEW all_video_calls AS SELECT " + vcCols + " FROM main.video_calls"
+	} else {
+		parts := make([]string, 0, 1+len(aliases))
+		parts = append(parts, "SELECT "+vcCols+" FROM main.video_calls")
+		for _, alias := range aliases {
+			parts = append(parts, "SELECT "+vcCols+" FROM "+alias+".video_calls")
+		}
+		vcQuery = "CREATE TEMP VIEW all_video_calls AS " +
+			"SELECT minute, MAX(in_call) AS in_call, MAX(camera_active) AS camera_active, " +
+			"MAX(microphone_active) AS microphone_active, COALESCE(MAX(NULLIF(app, '')), '') AS app " +
+			"FROM (" + strings.Join(parts, " UNION ALL ") + ") GROUP BY minute"
+	}
+	if _, err := t.db.Exec(vcQuery); err != nil {
+		log.Printf("Failed to create view all_video_calls: %v", err)
 	}
 }
 
@@ -332,7 +529,9 @@ func sanitizeAlias(filename string) string {
 			b.WriteByte('_')
 		}
 	}
-	return "db_" + b.String()
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(filename))
+	return fmt.Sprintf("db_%s_%08x", b.String(), h.Sum32())
 }
 
 func hasExpectedTables(db *sql.DB, alias string) bool {
@@ -350,118 +549,139 @@ func hasExpectedTables(db *sql.DB, alias string) bool {
 	return count == 3
 }
 
-// Mouse buffering
-var (
-	mouseDist        float64
-	mouseClicksLeft  int
-	mouseClicksRight int
-	mouseScroll      int
-	lastMouseX       int16 = -1
-	lastMouseY       int16 = -1
-)
-
 func (t *Tracker) TrackMouseClick(button string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if button == "left" {
-		mouseClicksLeft++
-	} else if button == "right" {
-		mouseClicksRight++
+	t.bufMu.Lock()
+	switch button {
+	case "left":
+		t.mouseClicksLeft++
+	case "right":
+		t.mouseClicksRight++
 	}
+	t.bufMu.Unlock()
 }
 
 func (t *Tracker) TrackMouseScroll(amount int16) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if amount < 0 {
-		mouseScroll += int(-amount)
-	} else {
-		mouseScroll += int(amount)
+	n := int(amount)
+	if n < 0 {
+		n = -n
 	}
+	t.bufMu.Lock()
+	t.mouseScroll += n
+	t.bufMu.Unlock()
 }
 
 func (t *Tracker) TrackMouseMove(x, y int16) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	if lastMouseX != -1 {
-		dx := float64(x - lastMouseX)
-		dy := float64(y - lastMouseY)
-		dist := math.Sqrt(dx*dx + dy*dy)
-		mouseDist += dist
+	t.bufMu.Lock()
+	if t.hasLastMouse {
+		dx := float64(x) - float64(t.lastMouseX)
+		dy := float64(y) - float64(t.lastMouseY)
+		t.mouseDist += math.Hypot(dx, dy)
 	}
-	lastMouseX = x
-	lastMouseY = y
+	t.lastMouseX = x
+	t.lastMouseY = y
+	t.hasLastMouse = true
+	t.bufMu.Unlock()
 }
 
 // TrackMouseDelta records relative motion directly, without a shared virtual
 // cursor that can overflow or race when multiple mice are connected.
 func (t *Tracker) TrackMouseDelta(dx, dy int32) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	mouseDist += math.Hypot(float64(dx), float64(dy))
+	dist := math.Hypot(float64(dx), float64(dy))
+	t.bufMu.Lock()
+	t.mouseDist += dist
+	t.bufMu.Unlock()
+}
+
+// Increment increases the buffered keystroke counter for a specific key.
+func (t *Tracker) Increment(key string) {
+	bucket := time.Now().Truncate(time.Minute).Unix()
+	t.bufMu.Lock()
+	t.pendingKeystrokes[keystrokeBucket{minute: bucket, key: key}]++
+	t.bufMu.Unlock()
 }
 
 func (t *Tracker) flushLoop() {
+	defer t.wg.Done()
 	ticker := time.NewTicker(5 * time.Second)
-	for range ticker.C {
-		t.Flush()
-	}
-}
-
-func (t *Tracker) Flush() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	t.flushKeystrokesLocked()
-	t.flushMouseMetricsLocked()
-}
-
-func (t *Tracker) flushMouseMetrics() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	t.flushMouseMetricsLocked()
-}
-
-func (t *Tracker) flushMouseMetricsLocked() {
-	bucket := time.Now().Truncate(time.Minute).Unix()
-
-	// Flush logic
-	metrics := map[string]float64{
-		"clicks_left":  float64(mouseClicksLeft),
-		"clicks_right": float64(mouseClicksRight),
-		"scroll":       float64(mouseScroll),
-		"distance":     mouseDist,
-	}
-
-	// Reset buffers
-	mouseClicksLeft = 0
-	mouseClicksRight = 0
-	mouseScroll = 0
-	mouseDist = 0
-
-	for name, val := range metrics {
-		if val > 0 {
-			_, err := t.db.Exec(`
-				INSERT INTO mouse_metrics (minute, metric_name, value) VALUES (?, ?, ?)
-				ON CONFLICT(minute, metric_name) DO UPDATE SET value = value + ?
-			`, bucket, name, val, val)
-			if err != nil {
-				log.Printf("Failed to flush mouse metric %s: %v", name, err)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-t.stopCh:
+			return
+		case <-ticker.C:
+			select {
+			case <-t.stopCh:
+				return
+			default:
 			}
+			t.Flush()
 		}
 	}
 }
 
-func (t *Tracker) flushKeystrokesLocked() {
-	if len(t.pendingKeystrokes) == 0 {
+func (t *Tracker) Flush() {
+	t.dbMu.Lock()
+	defer t.dbMu.Unlock()
+	t.flushLocked()
+}
+
+func (t *Tracker) flushLocked() {
+	var ks map[keystrokeBucket]int
+	var ms mouseSnapshot
+
+	t.bufMu.Lock()
+	if len(t.pendingKeystrokes) > 0 {
+		ks = t.pendingKeystrokes
+		t.pendingKeystrokes = make(map[keystrokeBucket]int)
+	}
+	ms = mouseSnapshot{
+		dist:        t.mouseDist,
+		clicksLeft:  t.mouseClicksLeft,
+		clicksRight: t.mouseClicksRight,
+		scroll:      t.mouseScroll,
+	}
+	t.mouseDist = 0
+	t.mouseClicksLeft = 0
+	t.mouseClicksRight = 0
+	t.mouseScroll = 0
+	t.bufMu.Unlock()
+
+	t.flushKeystrokesLocked(ks)
+	t.flushMouseLocked(ms)
+}
+
+func (t *Tracker) restoreKeystrokes(ks map[keystrokeBucket]int) {
+	if len(ks) == 0 {
+		return
+	}
+	t.bufMu.Lock()
+	for bucket, count := range ks {
+		t.pendingKeystrokes[bucket] += count
+	}
+	t.bufMu.Unlock()
+}
+
+func (t *Tracker) restoreMouse(ms mouseSnapshot) {
+	if ms.dist == 0 && ms.clicksLeft == 0 && ms.clicksRight == 0 && ms.scroll == 0 {
+		return
+	}
+	t.bufMu.Lock()
+	t.mouseDist += ms.dist
+	t.mouseClicksLeft += ms.clicksLeft
+	t.mouseClicksRight += ms.clicksRight
+	t.mouseScroll += ms.scroll
+	t.bufMu.Unlock()
+}
+
+func (t *Tracker) flushKeystrokesLocked(ks map[keystrokeBucket]int) {
+	if len(ks) == 0 {
 		return
 	}
 
 	tx, err := t.db.Begin()
 	if err != nil {
 		log.Printf("Failed to begin keystroke flush: %v", err)
+		t.restoreKeystrokes(ks)
 		return
 	}
 
@@ -470,52 +690,125 @@ func (t *Tracker) flushKeystrokesLocked() {
 		ON CONFLICT(minute, key_char) DO UPDATE SET count = count + excluded.count
 	`)
 	if err != nil {
-		tx.Rollback()
+		_ = tx.Rollback()
 		log.Printf("Failed to prepare keystroke flush: %v", err)
+		t.restoreKeystrokes(ks)
 		return
 	}
 
-	for bucket, count := range t.pendingKeystrokes {
+	total := 0
+	for bucket, count := range ks {
+		if count <= 0 {
+			continue
+		}
 		if _, err := stmt.Exec(bucket.minute, bucket.key, count); err != nil {
-			stmt.Close()
-			tx.Rollback()
+			_ = stmt.Close()
+			_ = tx.Rollback()
 			log.Printf("Failed to flush keystroke %q: %v", bucket.key, err)
+			t.restoreKeystrokes(ks)
 			return
 		}
+		total += count
 	}
 
 	if err := stmt.Close(); err != nil {
-		tx.Rollback()
+		_ = tx.Rollback()
 		log.Printf("Failed to close keystroke flush statement: %v", err)
+		t.restoreKeystrokes(ks)
 		return
 	}
 
 	if err := tx.Commit(); err != nil {
 		log.Printf("Failed to commit keystroke flush: %v", err)
+		t.restoreKeystrokes(ks)
 		return
 	}
 
-	clear(t.pendingKeystrokes)
+	if total > 0 {
+		keystrokesTotal.Add(float64(total))
+	}
 }
 
-// Increment increases the keystroke counter for a specific key
-func (t *Tracker) Increment(key string) {
-	// Update Prometheus (in-memory, ephemeral)
-	keystrokesTotal.WithLabelValues(key).Inc()
-
-	t.mu.Lock()
-	defer t.mu.Unlock()
+func (t *Tracker) flushMouseLocked(ms mouseSnapshot) {
+	if ms.dist <= 0 && ms.clicksLeft <= 0 && ms.clicksRight <= 0 && ms.scroll <= 0 {
+		return
+	}
 
 	bucket := time.Now().Truncate(time.Minute).Unix()
-	t.pendingKeystrokes[keystrokeBucket{minute: bucket, key: key}]++
+	type metricItem struct {
+		name string
+		val  float64
+	}
+	items := [4]metricItem{
+		{name: "clicks_left", val: float64(ms.clicksLeft)},
+		{name: "clicks_right", val: float64(ms.clicksRight)},
+		{name: "scroll", val: float64(ms.scroll)},
+		{name: "distance", val: ms.dist},
+	}
+
+	tx, err := t.db.Begin()
+	if err != nil {
+		log.Printf("Failed to begin mouse flush: %v", err)
+		t.restoreMouse(ms)
+		return
+	}
+
+	stmt, err := tx.Prepare(`
+		INSERT INTO mouse_metrics (minute, metric_name, value) VALUES (?, ?, ?)
+		ON CONFLICT(minute, metric_name) DO UPDATE SET value = value + excluded.value
+	`)
+	if err != nil {
+		_ = tx.Rollback()
+		log.Printf("Failed to prepare mouse flush: %v", err)
+		t.restoreMouse(ms)
+		return
+	}
+
+	for _, item := range items {
+		if item.val <= 0 {
+			continue
+		}
+		if _, err := stmt.Exec(bucket, item.name, item.val); err != nil {
+			_ = stmt.Close()
+			_ = tx.Rollback()
+			log.Printf("Failed to flush mouse metric %s: %v", item.name, err)
+			t.restoreMouse(ms)
+			return
+		}
+	}
+
+	if err := stmt.Close(); err != nil {
+		_ = tx.Rollback()
+		log.Printf("Failed to close mouse flush statement: %v", err)
+		t.restoreMouse(ms)
+		return
+	}
+
+	if err := tx.Commit(); err != nil {
+		log.Printf("Failed to commit mouse flush: %v", err)
+		t.restoreMouse(ms)
+		return
+	}
+
+	if ms.dist > 0 {
+		mouseDistanceTotal.Add(ms.dist)
+	}
+	if ms.clicksLeft > 0 {
+		mouseClicksTotal.WithLabelValues("left").Add(float64(ms.clicksLeft))
+	}
+	if ms.clicksRight > 0 {
+		mouseClicksTotal.WithLabelValues("right").Add(float64(ms.clicksRight))
+	}
+	if ms.scroll > 0 {
+		mouseScrollTotal.Add(float64(ms.scroll))
+	}
 }
 
 func (t *Tracker) GetMenuStats() MenuStats {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.Flush()
 
-	t.flushKeystrokesLocked()
-	t.flushMouseMetricsLocked()
+	t.dbMu.Lock()
+	defer t.dbMu.Unlock()
 
 	now := time.Now()
 	nowUnix := now.Unix()
@@ -523,7 +816,7 @@ func (t *Tracker) GetMenuStats() MenuStats {
 
 	var stats MenuStats
 
-	t.db.QueryRow(`SELECT COALESCE(SUM(count), 0) FROM all_keystrokes WHERE minute >= ?`, startTime).Scan(&stats.Total)
+	_ = t.db.QueryRow(`SELECT COALESCE(SUM(count), 0) FROM all_keystrokes WHERE minute >= ?`, startTime).Scan(&stats.Total)
 
 	minutes := float64(nowUnix-startTime) / 60.0
 	if minutes < 1 {
@@ -550,42 +843,43 @@ func (t *Tracker) GetMenuStats() MenuStats {
 		GROUP BY metric_name
 	`, startTime)
 	if err == nil {
-		defer rowsMouse.Close()
 		for rowsMouse.Next() {
 			var name string
 			var val float64
-			rowsMouse.Scan(&name, &val)
-			switch name {
-			case "clicks_left":
-				stats.Mouse.ClicksLeft = int(val)
-			case "clicks_right":
-				stats.Mouse.ClicksRight = int(val)
-			case "scroll":
-				stats.Mouse.Scroll = int(val)
-			case "distance":
-				stats.Mouse.Distance = val
+			if err := rowsMouse.Scan(&name, &val); err == nil {
+				switch name {
+				case "clicks_left":
+					stats.Mouse.ClicksLeft = int(val)
+				case "clicks_right":
+					stats.Mouse.ClicksRight = int(val)
+				case "scroll":
+					stats.Mouse.Scroll = int(val)
+				case "distance":
+					stats.Mouse.Distance = val
+				}
 			}
 		}
+		rowsMouse.Close()
 	}
 
 	return stats
 }
 
 // GetStats returns dashboard statistics for the given range. Results are cached
-// for a couple of seconds so frequent polling (and multiple dashboard clients)
-// collapse onto a single computation. Live video-call state is added by the
-// caller after this returns, so it is never stale.
+// briefly so frequent polling and concurrent requests collapse onto one computation.
 func (t *Tracker) GetStats(timeRange string) Stats {
+	timeRange = normalizeRange(timeRange, "1h")
 	return t.statsCache.getOrCompute(timeRange, 2*time.Second, func() Stats {
 		return t.computeStats(timeRange)
 	})
 }
 
 func (t *Tracker) computeStats(timeRange string) Stats {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	timeRange = normalizeRange(timeRange, "1h")
+	t.Flush()
 
-	t.flushKeystrokesLocked()
+	t.dbMu.Lock()
+	defer t.dbMu.Unlock()
 
 	stats := Stats{
 		Total:       0,
@@ -619,8 +913,6 @@ func (t *Tracker) computeStats(timeRange string) Stats {
 		points = 30 * 24
 	case "1y":
 		startTime = now.AddDate(-1, 0, 0).Unix()
-		groupBySeconds = 86400 // 1 day
-		points = 365
 	default: // "1h"
 		startTime = now.Add(-60 * time.Minute).Unix()
 		groupBySeconds = 60 // 1 minute
@@ -628,7 +920,7 @@ func (t *Tracker) computeStats(timeRange string) Stats {
 	}
 
 	// 1. Total (Dynamic)
-	t.db.QueryRow(`SELECT COALESCE(SUM(count), 0) FROM all_keystrokes WHERE minute >= ?`, startTime).Scan(&stats.Total)
+	_ = t.db.QueryRow(`SELECT COALESCE(SUM(count), 0) FROM all_keystrokes WHERE minute >= ?`, startTime).Scan(&stats.Total)
 
 	// 2. Top Keys (Dynamic Range)
 	rows, err := t.db.Query(`
@@ -640,113 +932,129 @@ func (t *Tracker) computeStats(timeRange string) Stats {
 		LIMIT 10
 	`, startTime)
 	if err == nil {
-		defer rows.Close()
 		for rows.Next() {
 			var kc KeyCount
-			rows.Scan(&kc.Key, &kc.Count)
-			stats.TopKeys = append(stats.TopKeys, kc)
+			if err := rows.Scan(&kc.Key, &kc.Count); err == nil {
+				stats.TopKeys = append(stats.TopKeys, kc)
+			}
 		}
+		rows.Close()
 	}
 
 	// 3. History (Dynamic Range & Aggregation)
-	var query string
-	if groupBySeconds == 60 {
-		query = `SELECT minute, SUM(count) FROM all_keystrokes WHERE minute >= ? GROUP BY minute ORDER BY minute ASC`
-	} else {
-		// Aggregate by larger bucket
-		// We use integer division to bucket
-		query = `
-			SELECT CAST(minute / ? AS INTEGER) * ? as bucket, SUM(count)
+	historyMap := make(map[int64]int)
+	if timeRange == "1y" {
+		// Group and fill gaps by local calendar midnight (matching computeCalendarLocked).
+		rowsHist, err := t.db.Query(`
+			SELECT strftime('%Y-%m-%d', minute, 'unixepoch', 'localtime') as day, SUM(count)
 			FROM all_keystrokes
 			WHERE minute >= ?
-			GROUP BY bucket
-			ORDER BY bucket ASC
-		`
-	}
+			GROUP BY day
+			ORDER BY day ASC
+		`, startTime)
+		if err == nil {
+			for rowsHist.Next() {
+				var dayStr string
+				var cnt int
+				if err := rowsHist.Scan(&dayStr, &cnt); err == nil {
+					if tLocal, err := time.ParseInLocation("2006-01-02", dayStr, time.Local); err == nil {
+						historyMap[tLocal.Unix()] = cnt
+					}
+				}
+			}
+			rowsHist.Close()
+		}
 
-	var rowsHist *sql.Rows
-	if groupBySeconds == 60 {
-		rowsHist, err = t.db.Query(query, startTime)
+		todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+		startLocal := time.Unix(startTime, 0).In(time.Local)
+		firstMidnight := time.Date(startLocal.Year(), startLocal.Month(), startLocal.Day(), 0, 0, 0, 0, time.Local)
+		for d := firstMidnight; !d.After(todayMidnight); d = time.Date(d.Year(), d.Month(), d.Day()+1, 0, 0, 0, 0, time.Local) {
+			ts := d.Unix()
+			stats.History = append(stats.History, TimePoint{
+				Time:  ts,
+				Count: historyMap[ts],
+			})
+		}
 	} else {
-		rowsHist, err = t.db.Query(query, groupBySeconds, groupBySeconds, startTime)
-	}
-
-	historyMap := make(map[int64]int)
-	if err == nil {
-		defer rowsHist.Close()
-		for rowsHist.Next() {
-			var ts int64
-			var cnt int
-			rowsHist.Scan(&ts, &cnt)
-			historyMap[ts] = cnt
+		var rowsHist *sql.Rows
+		if groupBySeconds == 60 {
+			rowsHist, err = t.db.Query(
+				`SELECT minute, SUM(count) FROM all_keystrokes WHERE minute >= ? GROUP BY minute ORDER BY minute ASC`,
+				startTime,
+			)
+		} else {
+			rowsHist, err = t.db.Query(`
+				SELECT CAST(minute / ? AS INTEGER) * ? as bucket, SUM(count)
+				FROM all_keystrokes
+				WHERE minute >= ?
+				GROUP BY bucket
+				ORDER BY bucket ASC
+			`, groupBySeconds, groupBySeconds, startTime)
 		}
-	}
-
-	// Fill gaps
-	// Align now to the bucket
-	nowBucket := (nowUnix / groupBySeconds) * groupBySeconds
-	for i := 0; i < points; i++ {
-		ts := nowBucket - int64(i)*groupBySeconds
-		if ts < startTime {
-			break
+		if err == nil {
+			for rowsHist.Next() {
+				var ts int64
+				var cnt int
+				if err := rowsHist.Scan(&ts, &cnt); err == nil {
+					historyMap[ts] = cnt
+				}
+			}
+			rowsHist.Close()
 		}
-		stats.History = append(stats.History, TimePoint{
-			Time:  ts,
-			Count: historyMap[ts],
-		})
-	}
-	// Reverse
-	for i, j := 0, len(stats.History)-1; i < j; i, j = i+1, j-1 {
-		stats.History[i], stats.History[j] = stats.History[j], stats.History[i]
+
+		nowBucket := (nowUnix / groupBySeconds) * groupBySeconds
+		for i := 0; i < points; i++ {
+			ts := nowBucket - int64(i)*groupBySeconds
+			if ts < startTime {
+				break
+			}
+			stats.History = append(stats.History, TimePoint{
+				Time:  ts,
+				Count: historyMap[ts],
+			})
+		}
+		slices.Reverse(stats.History)
 	}
 
-	// 4. Calendar (Fixed to 365 days). This is the single most expensive part
-	// of GetStats — an unbounded scan with per-row localtime conversion — and
-	// it is identical across ranges and changes only slowly (just today's
-	// bucket grows). Cache it for a minute so the every-few-seconds polling
-	// doesn't recompute a year of history each time. t.mu is already held here,
-	// and the cached fn only touches t.db, so there is no re-entrant locking.
+	// 4. Calendar (Fixed to 365 days). Cached for a minute; t.dbMu is already held.
 	stats.Calendar = t.calendarCache.getOrCompute("calendar", time.Minute, func() []TimePoint {
 		return t.computeCalendarLocked(now)
 	})
 
 	// 5. Mouse Stats
-	// Need to aggregate by metric name over the selected time range
 	rowsMouse, err := t.db.Query(`
 		SELECT metric_name, SUM(value)
 		FROM all_mouse_metrics
 		WHERE minute >= ?
 		GROUP BY metric_name
 	`, startTime)
-
 	if err == nil {
-		defer rowsMouse.Close()
 		for rowsMouse.Next() {
 			var name string
 			var val float64
-			rowsMouse.Scan(&name, &val)
-			switch name {
-			case "clicks_left":
-				stats.Mouse.ClicksLeft = int(val)
-			case "clicks_right":
-				stats.Mouse.ClicksRight = int(val)
-			case "scroll":
-				stats.Mouse.Scroll = int(val)
-			case "distance":
-				stats.Mouse.Distance = val // Pixels
+			if err := rowsMouse.Scan(&name, &val); err == nil {
+				switch name {
+				case "clicks_left":
+					stats.Mouse.ClicksLeft = int(val)
+				case "clicks_right":
+					stats.Mouse.ClicksRight = int(val)
+				case "scroll":
+					stats.Mouse.Scroll = int(val)
+				case "distance":
+					stats.Mouse.Distance = val
+				}
 			}
 		}
+		rowsMouse.Close()
 	}
 
 	// 6. KPM Stats
-	// Avg: Total / Minutes in range (simplified)
 	minutes := float64(nowUnix-startTime) / 60.0
 	if minutes < 1 {
 		minutes = 1
 	}
 	stats.KPM.Avg = float64(stats.Total) / minutes
 
-	// Max: The highest single minute sum in the range
 	err = t.db.QueryRow(`
 		SELECT COALESCE(MAX(minute_total), 0) FROM (
 			SELECT SUM(count) as minute_total
@@ -771,48 +1079,57 @@ func (t *Tracker) computeStats(timeRange string) Stats {
 	}
 	stats.Typing.Backspaces = backspaceCount
 
-	// Calculate chars per backspace (non-backspace chars / backspaces)
 	nonBackspaceChars := stats.Total - backspaceCount
 	if backspaceCount > 0 {
 		stats.Typing.CharsPerBackspace = float64(nonBackspaceChars) / float64(backspaceCount)
 	} else {
-		stats.Typing.CharsPerBackspace = 0 // No backspaces yet
+		stats.Typing.CharsPerBackspace = 0
 	}
 
-	// 8. Activity Insights
-
-	// Busiest hour of day
-	var busiestHour int
-	err = t.db.QueryRow(`
-		SELECT strftime('%H', minute, 'unixepoch', 'localtime') as hour, COUNT(*) as active_minutes
+	// 8. Activity Insights: single active-minute scan for both BusiestHour and BusiestDay.
+	rowsActive, err := t.db.Query(`
+		SELECT
+			CAST(strftime('%H', minute, 'unixepoch', 'localtime') AS INTEGER) AS hour,
+			CAST(strftime('%w', minute, 'unixepoch', 'localtime') AS INTEGER) AS dow,
+			COUNT(*) AS active_minutes
 		FROM (
-			SELECT DISTINCT minute FROM all_keystrokes WHERE minute >= ?
+			SELECT minute FROM all_keystrokes WHERE minute >= ?
 			UNION
 			SELECT minute FROM all_video_calls WHERE minute >= ? AND in_call = 1
 		)
-		GROUP BY hour
-		ORDER BY active_minutes DESC
-		LIMIT 1
-	`, startTime, startTime).Scan(&busiestHour, new(int))
+		GROUP BY hour, dow
+	`, startTime, startTime)
 	if err == nil {
-		stats.BusiestHour = busiestHour
-	}
-
-	// Busiest day of week
-	var busiestDay int
-	err = t.db.QueryRow(`
-		SELECT strftime('%w', minute, 'unixepoch', 'localtime') as dow, COUNT(*) as active_minutes
-		FROM (
-			SELECT DISTINCT minute FROM all_keystrokes WHERE minute >= ?
-			UNION
-			SELECT minute FROM all_video_calls WHERE minute >= ? AND in_call = 1
-		)
-		GROUP BY dow
-		ORDER BY active_minutes DESC
-		LIMIT 1
-	`, startTime, startTime).Scan(&busiestDay, new(int))
-	if err == nil {
-		stats.BusiestDay = busiestDay
+		var hourCounts [24]int
+		var dayCounts [7]int
+		hasActive := false
+		for rowsActive.Next() {
+			var hour, dow, cnt int
+			if err := rowsActive.Scan(&hour, &dow, &cnt); err == nil {
+				if hour >= 0 && hour < 24 && dow >= 0 && dow < 7 && cnt > 0 {
+					hourCounts[hour] += cnt
+					dayCounts[dow] += cnt
+					hasActive = true
+				}
+			}
+		}
+		rowsActive.Close()
+		if hasActive {
+			bestHour, bestHourCnt := 0, -1
+			for h, cnt := range hourCounts {
+				if cnt > bestHourCnt {
+					bestHour, bestHourCnt = h, cnt
+				}
+			}
+			bestDay, bestDayCnt := 0, -1
+			for d, cnt := range dayCounts {
+				if cnt > bestDayCnt {
+					bestDay, bestDayCnt = d, cnt
+				}
+			}
+			stats.BusiestHour = bestHour
+			stats.BusiestDay = bestDay
+		}
 	}
 
 	// Avg call minutes per day
@@ -833,7 +1150,7 @@ func (t *Tracker) computeStats(timeRange string) Stats {
 }
 
 // computeCalendarLocked returns daily keystroke totals for the last 365 days.
-// Callers must hold t.mu (it queries t.db directly).
+// Callers must hold t.dbMu (it queries t.db directly).
 func (t *Tracker) computeCalendarLocked(now time.Time) []TimePoint {
 	calendar := make([]TimePoint, 0)
 	calendarStart := now.AddDate(0, 0, -365).Unix()
@@ -851,12 +1168,10 @@ func (t *Tracker) computeCalendarLocked(now time.Time) []TimePoint {
 	for rows.Next() {
 		var dayStr string
 		var cnt int
-		rows.Scan(&dayStr, &cnt)
-
-		// Parse the local date string to get a timestamp for Local Midnight
-		tLocal, err := time.ParseInLocation("2006-01-02", dayStr, time.Local)
-		if err == nil {
-			calendar = append(calendar, TimePoint{Time: tLocal.Unix(), Count: cnt})
+		if err := rows.Scan(&dayStr, &cnt); err == nil {
+			if tLocal, err := time.ParseInLocation("2006-01-02", dayStr, time.Local); err == nil {
+				calendar = append(calendar, TimePoint{Time: tLocal.Unix(), Count: cnt})
+			}
 		}
 	}
 	return calendar
@@ -867,71 +1182,70 @@ type HeatmapPoint struct {
 	Value     float64 `json:"value"`
 }
 
-// GetHeatmap returns the full-history activity heatmap. It is an unbounded scan
-// and the dashboard only refreshes it every 30s, so we cache it for 30s.
+// GetHeatmap returns the last-366-days activity heatmap, sorted by Timestamp.
 func (t *Tracker) GetHeatmap() []HeatmapPoint {
 	return t.heatmapCache.getOrCompute("keystrokes", 30*time.Second, t.computeHeatmap)
 }
 
 func (t *Tracker) computeHeatmap() []HeatmapPoint {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.Flush()
 
+	t.dbMu.Lock()
+	defer t.dbMu.Unlock()
+
+	cutoff := time.Now().AddDate(-1, 0, -1).Unix()
 	data := make(map[int64]float64)
 
 	// Keystroke counts per minute bucket
-	rows, err := t.db.Query(`SELECT minute, SUM(count) FROM all_keystrokes GROUP BY minute`)
+	rows, err := t.db.Query(`SELECT minute, SUM(count) FROM all_keystrokes WHERE minute >= ? GROUP BY minute`, cutoff)
 	if err != nil {
 		log.Printf("Failed to query heatmap keystrokes: %v", err)
-		return nil
+		return []HeatmapPoint{}
 	}
-	defer rows.Close()
 	for rows.Next() {
 		var ts int64
 		var val float64
-		rows.Scan(&ts, &val)
-		data[ts] += val
+		if err := rows.Scan(&ts, &val); err == nil {
+			data[ts] += val
+		}
 	}
+	rows.Close()
 
 	// Mouse distance per minute bucket
-	rowsMouse, err := t.db.Query(`SELECT minute, SUM(value) FROM all_mouse_metrics WHERE metric_name = 'distance' GROUP BY minute`)
+	rowsMouse, err := t.db.Query(`SELECT minute, SUM(value) FROM all_mouse_metrics WHERE minute >= ? AND metric_name = 'distance' GROUP BY minute`, cutoff)
 	if err == nil {
-		defer rowsMouse.Close()
 		for rowsMouse.Next() {
 			var ts int64
 			var val float64
-			rowsMouse.Scan(&ts, &val)
-			data[ts] += val / 100.0
+			if err := rowsMouse.Scan(&ts, &val); err == nil {
+				data[ts] += val / 100.0
+			}
 		}
+		rowsMouse.Close()
 	}
 
 	result := make([]HeatmapPoint, 0, len(data))
 	for ts, v := range data {
 		result = append(result, HeatmapPoint{Timestamp: ts, Value: v})
 	}
+	slices.SortFunc(result, func(a, b HeatmapPoint) int {
+		return cmp.Compare(a.Timestamp, b.Timestamp)
+	})
 	return result
 }
 
-type MouseStats struct {
-	Distance    float64 `json:"distance"`
-	ClicksLeft  int     `json:"clicks_left"`
-	ClicksRight int     `json:"clicks_right"`
-	Scroll      int     `json:"scroll"`
-}
-
-type KPMStats struct {
-	Avg float64 `json:"avg"`
-	Max int     `json:"max"`
-}
-
-// TrackVideoCall records the current video call state
+// TrackVideoCall records the current video call state and updates Prometheus gauges.
 func (t *Tracker) TrackVideoCall(inCall, cameraActive, micActive bool, app string) {
+	videoCallInCall.Set(float64(boolToInt(inCall)))
+	videoCallCameraActive.Set(float64(boolToInt(cameraActive)))
+	videoCallMicrophoneActive.Set(float64(boolToInt(micActive)))
+
 	if !inCall {
-		return // Only track when in a call
+		return // Only persist to DB when in a call
 	}
 
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.dbMu.Lock()
+	defer t.dbMu.Unlock()
 
 	bucket := time.Now().Truncate(time.Minute).Unix()
 
@@ -939,13 +1253,11 @@ func (t *Tracker) TrackVideoCall(inCall, cameraActive, micActive bool, app strin
 		INSERT INTO video_calls (minute, in_call, camera_active, microphone_active, app)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(minute) DO UPDATE SET
-			in_call = ?,
-			camera_active = MAX(camera_active, ?),
-			microphone_active = MAX(microphone_active, ?),
-			app = COALESCE(NULLIF(?, ''), app)
-	`, bucket,
-		boolToInt(inCall), boolToInt(cameraActive), boolToInt(micActive), app,
-		boolToInt(inCall), boolToInt(cameraActive), boolToInt(micActive), app)
+			in_call = MAX(in_call, excluded.in_call),
+			camera_active = MAX(camera_active, excluded.camera_active),
+			microphone_active = MAX(microphone_active, excluded.microphone_active),
+			app = COALESCE(NULLIF(excluded.app, ''), app)
+	`, bucket, boolToInt(inCall), boolToInt(cameraActive), boolToInt(micActive), app)
 	if err != nil {
 		log.Printf("Failed to track video call: %v", err)
 	}
@@ -958,7 +1270,7 @@ func boolToInt(b bool) int {
 	return 0
 }
 
-// VideoCallStats contains aggregated video call statistics
+// VideoCallStats contains aggregated video call statistics.
 type VideoCallStats struct {
 	TotalMinutes      int            `json:"total_minutes"`      // Total minutes in calls
 	TotalCalls        int            `json:"total_calls"`        // Estimated number of calls
@@ -966,7 +1278,7 @@ type VideoCallStats struct {
 	MicrophoneMinutes int            `json:"microphone_minutes"` // Minutes with mic on
 	AppBreakdown      []AppCallStats `json:"app_breakdown"`      // Per-app breakdown
 	DailyMinutes      []TimePoint    `json:"daily_minutes"`      // Minutes per day
-	Heatmap           []HeatmapPoint `json:"heatmap"`            // Call activity heatmap
+	Heatmap           []HeatmapPoint `json:"heatmap"`            // Kept empty; use GetVideoCallHeatmap()
 }
 
 type AppCallStats struct {
@@ -974,18 +1286,20 @@ type AppCallStats struct {
 	Minutes int    `json:"minutes"`
 }
 
-// GetVideoCallStats returns video call statistics for the given time range
 // GetVideoCallStats returns video call statistics for the given time range,
 // cached briefly to absorb frequent dashboard polling.
 func (t *Tracker) GetVideoCallStats(timeRange string) VideoCallStats {
+	timeRange = normalizeRange(timeRange, "24h")
 	return t.vcStatsCache.getOrCompute(timeRange, 2*time.Second, func() VideoCallStats {
 		return t.computeVideoCallStats(timeRange)
 	})
 }
 
 func (t *Tracker) computeVideoCallStats(timeRange string) VideoCallStats {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	timeRange = normalizeRange(timeRange, "24h")
+
+	t.dbMu.Lock()
+	defer t.dbMu.Unlock()
 
 	stats := VideoCallStats{
 		AppBreakdown: make([]AppCallStats, 0),
@@ -997,20 +1311,20 @@ func (t *Tracker) computeVideoCallStats(timeRange string) VideoCallStats {
 	var startTime int64
 
 	switch timeRange {
-	case "24h":
-		startTime = now.Add(-24 * time.Hour).Unix()
+	case "1h":
+		startTime = now.Add(-60 * time.Minute).Unix()
 	case "7d":
 		startTime = now.Add(-7 * 24 * time.Hour).Unix()
 	case "30d":
 		startTime = now.Add(-30 * 24 * time.Hour).Unix()
 	case "1y":
 		startTime = now.AddDate(-1, 0, 0).Unix()
-	default: // "1h"
-		startTime = now.Add(-60 * time.Minute).Unix()
+	default: // "24h"
+		startTime = now.Add(-24 * time.Hour).Unix()
 	}
 
 	// Combined query for total, camera, and microphone minutes (single table scan)
-	t.db.QueryRow(`
+	_ = t.db.QueryRow(`
 		SELECT
 			COALESCE(SUM(CASE WHEN in_call = 1 THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN camera_active = 1 THEN 1 ELSE 0 END), 0),
@@ -1019,7 +1333,7 @@ func (t *Tracker) computeVideoCallStats(timeRange string) VideoCallStats {
 	`, startTime).Scan(&stats.TotalMinutes, &stats.CameraMinutes, &stats.MicrophoneMinutes)
 
 	// Estimate number of calls using window function (count gaps > 5 minutes as separate calls)
-	t.db.QueryRow(`
+	_ = t.db.QueryRow(`
 		SELECT COALESCE(COUNT(*), 0) FROM (
 			SELECT minute,
 				LAG(minute) OVER (ORDER BY minute) as prev_minute
@@ -1037,12 +1351,13 @@ func (t *Tracker) computeVideoCallStats(timeRange string) VideoCallStats {
 		ORDER BY minutes DESC
 	`, startTime)
 	if err == nil {
-		defer rows.Close()
 		for rows.Next() {
 			var appStats AppCallStats
-			rows.Scan(&appStats.App, &appStats.Minutes)
-			stats.AppBreakdown = append(stats.AppBreakdown, appStats)
+			if err := rows.Scan(&appStats.App, &appStats.Minutes); err == nil {
+				stats.AppBreakdown = append(stats.AppBreakdown, appStats)
+			}
 		}
+		rows.Close()
 	}
 
 	// Daily minutes (for calendar view)
@@ -1054,71 +1369,59 @@ func (t *Tracker) computeVideoCallStats(timeRange string) VideoCallStats {
 		ORDER BY day ASC
 	`, startTime)
 	if err == nil {
-		defer rowsDaily.Close()
 		for rowsDaily.Next() {
 			var dayStr string
 			var minutes int
-			rowsDaily.Scan(&dayStr, &minutes)
-
-			tLocal, err := time.ParseInLocation("2006-01-02", dayStr, time.Local)
-			if err == nil {
-				stats.DailyMinutes = append(stats.DailyMinutes, TimePoint{
-					Time:  tLocal.Unix(),
-					Count: minutes,
-				})
+			if err := rowsDaily.Scan(&dayStr, &minutes); err == nil {
+				if tLocal, err := time.ParseInLocation("2006-01-02", dayStr, time.Local); err == nil {
+					stats.DailyMinutes = append(stats.DailyMinutes, TimePoint{
+						Time:  tLocal.Unix(),
+						Count: minutes,
+					})
+				}
 			}
 		}
-	}
-
-	// Heatmap (minute-level data)
-	rowsHeat, err := t.db.Query(`
-		SELECT minute, in_call FROM all_video_calls WHERE minute >= ?
-	`, startTime)
-	if err == nil {
-		defer rowsHeat.Close()
-		for rowsHeat.Next() {
-			var ts int64
-			var inCall int
-			rowsHeat.Scan(&ts, &inCall)
-			stats.Heatmap = append(stats.Heatmap, HeatmapPoint{
-				Timestamp: ts,
-				Value:     float64(inCall),
-			})
-		}
+		rowsDaily.Close()
 	}
 
 	return stats
 }
 
-// GetVideoCallHeatmap returns heatmap data for video calls
-// GetVideoCallHeatmap returns full-history call heatmap data, refreshed by the
-// dashboard every 30s and cached for the same interval.
+// GetVideoCallHeatmap returns last-366-days call heatmap data, sorted by Timestamp.
 func (t *Tracker) GetVideoCallHeatmap() []HeatmapPoint {
 	return t.heatmapCache.getOrCompute("videocall", 30*time.Second, t.computeVideoCallHeatmap)
 }
 
 func (t *Tracker) computeVideoCallHeatmap() []HeatmapPoint {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+	t.dbMu.Lock()
+	defer t.dbMu.Unlock()
 
-	var result []HeatmapPoint
+	cutoff := time.Now().AddDate(-1, 0, -1).Unix()
+	result := make([]HeatmapPoint, 0)
 
-	rows, err := t.db.Query(`SELECT minute, in_call FROM all_video_calls WHERE in_call = 1`)
+	rows, err := t.db.Query(
+		`SELECT minute, in_call FROM all_video_calls WHERE minute >= ? AND in_call = 1 ORDER BY minute ASC`,
+		cutoff,
+	)
 	if err != nil {
 		log.Printf("Failed to query video call heatmap: %v", err)
-		return nil
+		return result
 	}
 	defer rows.Close()
 
 	for rows.Next() {
 		var ts int64
 		var inCall int
-		rows.Scan(&ts, &inCall)
-		result = append(result, HeatmapPoint{
-			Timestamp: ts,
-			Value:     float64(inCall),
-		})
+		if err := rows.Scan(&ts, &inCall); err == nil {
+			result = append(result, HeatmapPoint{
+				Timestamp: ts,
+				Value:     float64(inCall),
+			})
+		}
 	}
 
+	slices.SortFunc(result, func(a, b HeatmapPoint) int {
+		return cmp.Compare(a.Timestamp, b.Timestamp)
+	})
 	return result
 }
