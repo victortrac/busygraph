@@ -7,38 +7,128 @@
     <title>BusyGraph Quick Stats</title>
     <script src="/assets/charts.js"></script>
     <style>
-        :root {
+        :root,
+        [data-theme="light"] {
             color-scheme: light;
-            --bg: #eff2f7;
-            --bg-strong: #e6ebf3;
-            --panel: #f8fafc;
-            --panel-strong: #ffffff;
-            --border: #d6dde8;
+            --bg: #eef2f6;
+            --panel: #f6f8fb;
+            --panel-subtle: #eff3f8;
+            --panel-strong: #fcfdff;
+            --border: #d5dce6;
+            --border-strong: #c0cad8;
             --text: #121923;
-            --muted: #566477;
-            --subtle: #55657a;
-            --shadow: 0 18px 42px rgba(15, 23, 36, 0.08);
-            --accent-keyboard: #356fe4;
-            --accent-keyboard-fill: rgba(53, 111, 228, 0.16);
-            --gridline: rgba(93, 108, 130, 0.18);
+            --muted: #526074;
+            --subtle: #64748b;
+            --shadow: 0 2px 10px rgba(15, 23, 36, 0.05);
+            --accent-keyboard: #2f68de;
+            --accent-keyboard-fill: rgba(47, 104, 222, 0.14);
+            --accent-mouse: #b56a1d;
+            --accent-mouse-fill: rgba(181, 106, 29, 0.14);
+            --accent-call: #c95748;
+            --accent-call-fill: rgba(201, 87, 72, 0.15);
+            --status-ok: #1f8a5b;
+            --status-ok-ring: rgba(31, 138, 91, 0.16);
+            --status-warn: #c24927;
+            --status-warn-bg: rgba(194, 73, 39, 0.09);
+            --status-warn-border: rgba(194, 73, 39, 0.30);
+            --status-idle: #94a3b8;
+            --status-idle-ring: rgba(148, 163, 184, 0.18);
+            --status-live: #c95748;
+            --status-live-ring: rgba(201, 87, 72, 0.20);
+            --gridline: rgba(93, 108, 130, 0.16);
         }
 
         @media (prefers-color-scheme: dark) {
-            :root {
+            :root:not([data-theme="light"]),
+            [data-theme="system"] {
                 color-scheme: dark;
-                --bg: #0f141b;
-                --bg-strong: #131a23;
-                --panel: #171f2a;
-                --panel-strong: #1b2430;
-                --border: #2b3746;
-                --text: #edf2fa;
-                --muted: #a9b4c6;
-                --subtle: #8694ab;
-                --shadow: 0 22px 48px rgba(0, 0, 0, 0.34);
-                --accent-keyboard: #81a9ff;
-                --accent-keyboard-fill: rgba(129, 169, 255, 0.18);
-                --gridline: rgba(255, 255, 255, 0.09);
+                --bg: #0e131a;
+                --panel: #161e29;
+                --panel-subtle: #131a24;
+                --panel-strong: #1b2431;
+                --border: #283444;
+                --border-strong: #36465b;
+                --text: #ebf1f8;
+                --muted: #9fb0c5;
+                --subtle: #7f91a8;
+                --shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+                --accent-keyboard: #7da6ff;
+                --accent-keyboard-fill: rgba(125, 166, 255, 0.16);
+                --accent-mouse: #efb263;
+                --accent-mouse-fill: rgba(239, 178, 99, 0.16);
+                --accent-call: #ff8a7d;
+                --accent-call-fill: rgba(255, 138, 125, 0.18);
+                --status-ok: #4ec991;
+                --status-ok-ring: rgba(78, 201, 145, 0.18);
+                --status-warn: #ff9478;
+                --status-warn-bg: rgba(255, 148, 120, 0.12);
+                --status-warn-border: rgba(255, 148, 120, 0.34);
+                --status-idle: #63748a;
+                --status-idle-ring: rgba(99, 116, 138, 0.22);
+                --status-live: #ff8a7d;
+                --status-live-ring: rgba(255, 138, 125, 0.22);
+                --gridline: rgba(255, 255, 255, 0.08);
             }
+        }
+
+        [data-theme="light"] {
+            color-scheme: light;
+            --bg: #eef2f6;
+            --panel: #f6f8fb;
+            --panel-subtle: #eff3f8;
+            --panel-strong: #fcfdff;
+            --border: #d5dce6;
+            --border-strong: #c0cad8;
+            --text: #121923;
+            --muted: #526074;
+            --subtle: #64748b;
+            --shadow: 0 2px 10px rgba(15, 23, 36, 0.05);
+            --accent-keyboard: #2f68de;
+            --accent-keyboard-fill: rgba(47, 104, 222, 0.14);
+            --accent-mouse: #b56a1d;
+            --accent-mouse-fill: rgba(181, 106, 29, 0.14);
+            --accent-call: #c95748;
+            --accent-call-fill: rgba(201, 87, 72, 0.15);
+            --status-ok: #1f8a5b;
+            --status-ok-ring: rgba(31, 138, 91, 0.16);
+            --status-warn: #c24927;
+            --status-warn-bg: rgba(194, 73, 39, 0.09);
+            --status-warn-border: rgba(194, 73, 39, 0.30);
+            --status-idle: #94a3b8;
+            --status-idle-ring: rgba(148, 163, 184, 0.18);
+            --status-live: #c95748;
+            --status-live-ring: rgba(201, 87, 72, 0.20);
+            --gridline: rgba(93, 108, 130, 0.16);
+        }
+
+        [data-theme="dark"] {
+            color-scheme: dark;
+            --bg: #0e131a;
+            --panel: #161e29;
+            --panel-subtle: #131a24;
+            --panel-strong: #1b2431;
+            --border: #283444;
+            --border-strong: #36465b;
+            --text: #ebf1f8;
+            --muted: #9fb0c5;
+            --subtle: #7f91a8;
+            --shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+            --accent-keyboard: #7da6ff;
+            --accent-keyboard-fill: rgba(125, 166, 255, 0.16);
+            --accent-mouse: #efb263;
+            --accent-mouse-fill: rgba(239, 178, 99, 0.16);
+            --accent-call: #ff8a7d;
+            --accent-call-fill: rgba(255, 138, 125, 0.18);
+            --status-ok: #4ec991;
+            --status-ok-ring: rgba(78, 201, 145, 0.18);
+            --status-warn: #ff9478;
+            --status-warn-bg: rgba(255, 148, 120, 0.12);
+            --status-warn-border: rgba(255, 148, 120, 0.34);
+            --status-idle: #63748a;
+            --status-idle-ring: rgba(99, 116, 138, 0.22);
+            --status-live: #ff8a7d;
+            --status-live-ring: rgba(255, 138, 125, 0.22);
+            --gridline: rgba(255, 255, 255, 0.08);
         }
 
         * {
@@ -52,17 +142,16 @@
         }
 
         body {
-            font-family: "Avenir Next", "Segoe UI Variable", "SF Pro Text", "Segoe UI", sans-serif;
-            background:
-                radial-gradient(circle at top left, rgba(255, 255, 255, 0.42), transparent 30%),
-                linear-gradient(180deg, var(--bg), var(--bg-strong));
+            font-family: "Avenir Next", "Segoe UI Variable", "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+            background: var(--bg);
             color: var(--text);
             font-variant-numeric: tabular-nums;
+            -webkit-font-smoothing: antialiased;
         }
 
         .mini-shell {
             min-height: 100vh;
-            padding: 16px;
+            padding: 10px;
             display: flex;
         }
 
@@ -70,167 +159,393 @@
             width: 100%;
             display: flex;
             flex-direction: column;
-            gap: 18px;
-            border-radius: 22px;
+            justify-content: space-between;
+            gap: 9px;
+            border-radius: 14px;
             border: 1px solid var(--border);
-            background: rgba(255, 255, 255, 0.72);
+            background: var(--panel-strong);
             box-shadow: var(--shadow);
-            padding: 18px;
+            padding: 13px;
         }
 
-        @media (prefers-color-scheme: dark) {
-            .mini-panel {
-                background: rgba(27, 36, 48, 0.92);
-            }
-        }
-
-        .mini-header,
-        .mini-meta {
+        .mini-header {
             display: flex;
             justify-content: space-between;
-            align-items: baseline;
-            gap: 12px;
+            align-items: flex-start;
+            gap: 10px;
         }
 
         .mini-title {
             margin: 0;
             color: var(--subtle);
-            font-size: 0.72rem;
+            font-size: 0.66rem;
             font-weight: 700;
-            letter-spacing: 0.16em;
+            letter-spacing: 0.15em;
             text-transform: uppercase;
         }
 
         h1 {
-            margin: 6px 0 0;
-            font-size: 1.35rem;
-            line-height: 1;
-            letter-spacing: -0.03em;
+            margin: 3px 0 0;
+            font-size: 1.2rem;
+            line-height: 1.05;
+            letter-spacing: -0.025em;
+            font-weight: 700;
+        }
+
+        .header-controls {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 6px;
+            min-width: 0;
+        }
+
+        .theme-switcher {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+            padding: 2px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: var(--panel);
+        }
+
+        .theme-btn {
+            appearance: none;
+            border: 0;
+            border-radius: 6px;
+            padding: 3px 7px;
+            background: transparent;
+            color: var(--muted);
+            font: inherit;
+            font-size: 0.67rem;
+            font-weight: 700;
+            letter-spacing: 0.03em;
+            line-height: 1.2;
+            cursor: pointer;
+            transition: background-color 120ms ease, color 120ms ease;
+        }
+
+        .theme-btn:hover {
+            color: var(--text);
+        }
+
+        .theme-btn.is-active {
+            background: var(--text);
+            color: var(--panel-strong);
+        }
+
+        .theme-btn:focus-visible,
+        #miniChart:focus-visible {
+            outline: 2px solid var(--accent-keyboard);
+            outline-offset: 2px;
         }
 
         .mini-meta {
-            flex-direction: column;
-            align-items: flex-end;
+            display: inline-flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 6px;
+            min-width: 0;
+            max-width: 100%;
+            padding: 2px 7px;
+            border-radius: 999px;
+            border: 1px solid transparent;
+            font-size: 0.71rem;
+            line-height: 1.25;
+            color: var(--muted);
         }
 
-        .mini-meta-label {
-            color: var(--subtle);
-            font-size: 0.68rem;
-            font-weight: 700;
-            letter-spacing: 0.14em;
-            text-transform: uppercase;
+        .meta-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            flex-shrink: 0;
+            background: var(--status-idle);
+            box-shadow: 0 0 0 2px var(--status-idle-ring);
+        }
+
+        .mini-meta.is-live .meta-dot {
+            background: var(--status-ok);
+            box-shadow: 0 0 0 2px var(--status-ok-ring);
+        }
+
+        .mini-meta.is-error {
+            color: var(--status-warn);
+            background: var(--status-warn-bg);
+            border-color: var(--status-warn-border);
+            font-weight: 600;
+        }
+
+        .mini-meta.is-error .meta-dot {
+            background: var(--status-warn);
+            box-shadow: none;
         }
 
         .mini-meta-value {
-            color: var(--muted);
-            font-size: 0.75rem;
+            white-space: nowrap;
         }
 
-        .mini-hero {
-            display: grid;
-            gap: 6px;
-            padding: 16px 18px;
-            border-radius: 18px;
-            border: 1px solid var(--border);
-            background: var(--panel);
-        }
-
-        .mini-hero-label {
+        .host-badge {
+            max-width: 112px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
             color: var(--subtle);
-            font-size: 0.72rem;
-            font-weight: 700;
-            letter-spacing: 0.14em;
-            text-transform: uppercase;
-        }
-
-        .current-kpm {
-            color: var(--text);
-            font-size: clamp(2.6rem, 10vw, 3.5rem);
-            font-weight: 700;
-            letter-spacing: -0.05em;
-            line-height: 0.94;
-        }
-
-        .mini-hero-caption {
-            color: var(--muted);
-            font-size: 0.9rem;
-            line-height: 1.5;
-        }
-
-        .chart-card {
-            border-radius: 18px;
-            border: 1px solid var(--border);
-            background: var(--panel);
-            padding: 14px;
-        }
-
-        .chart-title {
-            margin: 0 0 10px;
-            color: var(--muted);
-            font-size: 0.78rem;
             font-weight: 600;
-            letter-spacing: 0.02em;
         }
 
-        .chart-wrapper {
-            position: relative;
-            height: 210px;
+        .host-badge::before {
+            content: "· ";
+            color: var(--subtle);
         }
 
-        .stats-row {
-            display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
-            gap: 10px;
+        .mini-meta.is-error .host-badge {
+            max-width: 90px;
         }
 
-        .stat-item {
-            border-radius: 16px;
+        .mini-meta.is-error .host-badge,
+        .mini-meta.is-error .host-badge::before {
+            color: var(--status-warn);
+        }
+
+        /* Keyboard Hero & Compact Strip */
+        .keyboard-module {
+            border-radius: 12px;
             border: 1px solid var(--border);
             background: var(--panel);
-            padding: 12px;
+            overflow: hidden;
         }
 
-        .stat-label {
-            margin: 0 0 8px;
+        .keyboard-hero {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            gap: 12px;
+            padding: 11px 14px 10px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .eyebrow-row {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
             color: var(--subtle);
-            font-size: 0.68rem;
+            font-size: 0.66rem;
             font-weight: 700;
             letter-spacing: 0.12em;
             text-transform: uppercase;
         }
 
-        .stat-value {
+        .pillar-pip {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+
+        .pillar-pip--keyboard {
+            background: var(--accent-keyboard);
+        }
+
+        .pillar-pip--mouse {
+            background: var(--accent-mouse);
+        }
+
+        .current-kpm {
+            display: block;
+            margin-top: 5px;
             color: var(--text);
-            font-size: 1.35rem;
+            font-size: 2.35rem;
+            font-weight: 700;
+            letter-spacing: -0.045em;
+            line-height: 0.92;
+        }
+
+        .active-kpm-block {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            text-align: right;
+        }
+
+        .active-kpm-value {
+            margin-top: 4px;
+            color: var(--accent-keyboard);
+            font-size: 1.4rem;
             font-weight: 700;
             letter-spacing: -0.03em;
+            line-height: 1;
         }
 
-        .mini-footer {
+        .wall-kpm-note {
+            margin-top: 3px;
             color: var(--muted);
-            font-size: 0.78rem;
-            line-height: 1.5;
+            font-size: 0.69rem;
+            line-height: 1.15;
         }
 
-        @media (max-width: 420px) {
+        .keyboard-strip {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            background: var(--panel-subtle);
+        }
+
+        .strip-cell {
+            padding: 8px 12px;
+            min-width: 0;
+        }
+
+        .strip-cell + .strip-cell {
+            border-left: 1px solid var(--border);
+        }
+
+        .strip-label {
+            margin: 0;
+            color: var(--subtle);
+            font-size: 0.63rem;
+            font-weight: 700;
+            letter-spacing: 0.11em;
+            text-transform: uppercase;
+        }
+
+        .strip-value {
+            margin-top: 3px;
+            color: var(--text);
+            font-size: 0.98rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            line-height: 1.15;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* Last 30 Minutes Spark/Area Chart */
+        .chart-card {
+            flex: 1 1 auto;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            background: var(--panel);
+            padding: 10px 12px 9px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .chart-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: baseline;
+            gap: 8px;
+        }
+
+        .chart-title {
+            margin: 0;
+            color: var(--text);
+            font-size: 0.76rem;
+            font-weight: 650;
+            letter-spacing: -0.01em;
+        }
+
+        .chart-unit {
+            color: var(--subtle);
+            font-size: 0.67rem;
+            font-weight: 600;
+        }
+
+        .chart-wrapper {
+            position: relative;
+            flex: 1 1 148px;
+            min-height: 144px;
+            max-height: 168px;
+        }
+
+        /* Mouse & Video Call Footer Strip */
+        .pillars-footer {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+        }
+
+        .pillar-cell {
+            min-width: 0;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            background: var(--panel);
+            padding: 10px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .pillar-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .pillar-badge {
+            padding: 1px 6px;
+            border-radius: 999px;
+            background: var(--accent-call-fill);
+            color: var(--accent-call);
+            font-size: 0.65rem;
+            font-weight: 700;
+            line-height: 1.35;
+            white-space: nowrap;
+        }
+
+        .pillar-primary {
+            color: var(--text);
+            font-size: 1.02rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            line-height: 1.18;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .pillar-primary.is-in-call {
+            color: var(--accent-call);
+        }
+
+        .pillar-sub {
+            color: var(--muted);
+            font-size: 0.71rem;
+            line-height: 1.25;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .call-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            flex-shrink: 0;
+            background: var(--status-idle);
+            box-shadow: 0 0 0 2px var(--status-idle-ring);
+        }
+
+        .call-dot.is-live {
+            background: var(--status-live);
+            box-shadow: 0 0 0 3px var(--status-live-ring);
+        }
+
+        @media (max-width: 390px) {
             .mini-shell {
-                padding: 12px;
+                padding: 8px;
             }
 
             .mini-panel {
-                padding: 16px;
+                padding: 12px;
+                gap: 9px;
             }
 
-            .mini-header {
-                flex-direction: column;
-                align-items: flex-start;
-            }
-
-            .mini-meta {
-                align-items: flex-start;
-            }
-
-            .stats-row {
+            .pillars-footer {
                 grid-template-columns: 1fr;
             }
         }
@@ -245,47 +560,122 @@
                     <p class="mini-title">BusyGraph</p>
                     <h1>Quick Stats</h1>
                 </div>
-                <div class="mini-meta">
-                    <span class="mini-meta-label">Live</span>
-                    <span class="mini-meta-value" id="lastUpdate">Loading...</span>
+                <div class="header-controls">
+                    <div class="theme-switcher" role="group" aria-label="Color theme">
+                        <button type="button" class="theme-btn is-active" data-theme-value="system" aria-pressed="true">Sys</button>
+                        <button type="button" class="theme-btn" data-theme-value="light" aria-pressed="false">Light</button>
+                        <button type="button" class="theme-btn" data-theme-value="dark" aria-pressed="false">Dark</button>
+                    </div>
+                    <div class="mini-meta" id="miniMeta" aria-live="polite">
+                        <span class="meta-dot" aria-hidden="true"></span>
+                        <span class="mini-meta-value" id="lastUpdate">Connecting…</span>
+                        <span class="host-badge" id="hostLabel" hidden></span>
+                    </div>
                 </div>
             </header>
 
-            <section class="mini-hero">
-                <div class="mini-hero-label">Current KPM</div>
-                <div class="current-kpm" id="currentKPM">0</div>
-                <div class="mini-hero-caption">Recent typing pace over the rolling one-hour window.</div>
-            </section>
-
-            <section class="chart-card">
-                <p class="chart-title">Last 30 Minutes</p>
-                <div class="chart-wrapper">
-                    <canvas id="miniChart" role="img" aria-label="Keystrokes per minute over the last 30 minutes"></canvas>
+            <section class="keyboard-module" aria-label="Keyboard telemetry (last hour)">
+                <div class="keyboard-hero">
+                    <div>
+                        <div class="eyebrow-row">
+                            <span class="pillar-pip pillar-pip--keyboard" aria-hidden="true"></span>
+                            <span>Current KPM</span>
+                        </div>
+                        <span class="current-kpm" id="currentKPM">0</span>
+                    </div>
+                    <div class="active-kpm-block">
+                        <span class="eyebrow-row">Active KPM</span>
+                        <span class="active-kpm-value" id="avgKPM">0.0</span>
+                        <span class="wall-kpm-note" id="wallKPM">0.0 wall avg</span>
+                    </div>
+                </div>
+                <div class="keyboard-strip">
+                    <div class="strip-cell">
+                        <p class="strip-label">Peak KPM</p>
+                        <div class="strip-value" id="maxKPM">0</div>
+                    </div>
+                    <div class="strip-cell">
+                        <p class="strip-label">1H Keys</p>
+                        <div class="strip-value" id="totalKeys">0</div>
+                    </div>
+                    <div class="strip-cell">
+                        <p class="strip-label">Active Time</p>
+                        <div class="strip-value" id="activeTime">0m</div>
+                    </div>
                 </div>
             </section>
 
-            <section class="stats-row">
-                <article class="stat-item">
-                    <p class="stat-label">Total Keys</p>
-                    <div class="stat-value" id="totalKeys">0</div>
-                </article>
-                <article class="stat-item">
-                    <p class="stat-label">Peak KPM</p>
-                    <div class="stat-value" id="maxKPM">0</div>
-                </article>
-                <article class="stat-item">
-                    <p class="stat-label">Average KPM</p>
-                    <div class="stat-value" id="avgKPM">0</div>
-                </article>
+            <section class="chart-card">
+                <div class="chart-header">
+                    <p class="chart-title">Last 30 Minutes</p>
+                    <span class="chart-unit">Keystrokes / min</span>
+                </div>
+                <div class="chart-wrapper">
+                    <canvas id="miniChart" role="img" aria-label="Keystrokes per minute over the last 30 minutes" tabindex="0"></canvas>
+                </div>
             </section>
 
-            <div class="mini-footer">A compact instrument view aligned with the full BusyGraph dashboard.</div>
+            <section class="pillars-footer" aria-label="Pointer and call telemetry (last hour)">
+                <article class="pillar-cell">
+                    <div class="pillar-head">
+                        <span class="eyebrow-row">
+                            <span class="pillar-pip pillar-pip--mouse" aria-hidden="true"></span>
+                            <span>Mouse · 1H</span>
+                        </span>
+                    </div>
+                    <div class="pillar-primary" id="mouseDistance">0 m</div>
+                    <div class="pillar-sub" id="mouseDetails">0 clicks · 0 pages</div>
+                </article>
+
+                <article class="pillar-cell">
+                    <div class="pillar-head">
+                        <span class="eyebrow-row">
+                            <span class="call-dot" id="callDot" aria-hidden="true"></span>
+                            <span>Calls</span>
+                        </span>
+                        <span class="pillar-badge" id="callWindowBadge" hidden></span>
+                    </div>
+                    <div class="pillar-primary" id="callState">Idle</div>
+                    <div class="pillar-sub" id="callDetails">Cam off · Mic off</div>
+                </article>
+            </section>
         </section>
     </main>
 
     <script>
+        const THEME_STORAGE_KEY = 'busygraph-theme';
+        const VALID_THEMES = new Set(['system', 'light', 'dark']);
+        const PIXELS_PER_METER = 96 / 0.0254;
+
+        const themeButtons = Array.from(document.querySelectorAll('.theme-btn'));
+        const miniMeta = document.getElementById('miniMeta');
+        const lastUpdateEl = document.getElementById('lastUpdate');
+        const hostLabelEl = document.getElementById('hostLabel');
+
+        function normalizeTheme(raw) {
+            const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+            if (val === 'sys') return 'system';
+            return VALID_THEMES.has(val) ? val : 'system';
+        }
+
+        function readStoredTheme() {
+            try {
+                return normalizeTheme(localStorage.getItem(THEME_STORAGE_KEY));
+            } catch (_) {
+                return 'system';
+            }
+        }
+
+        function writeStoredTheme(theme) {
+            try {
+                localStorage.setItem(THEME_STORAGE_KEY, theme);
+            } catch (_) {
+                // Ignore storage write errors in restricted webviews.
+            }
+        }
+
         function themePalette() {
-            const css = getComputedStyle(document.documentElement);
+            const css = getComputedStyle(document.body);
             return {
                 panelStrong: css.getPropertyValue('--panel-strong').trim(),
                 border: css.getPropertyValue('--border').trim(),
@@ -302,6 +692,7 @@
             const palette = themePalette();
             return {
                 legend: { display: false },
+                emptyText: 'No typing activity in the last 30m',
                 tooltip: {
                     backgroundColor: palette.panelStrong,
                     titleColor: palette.text,
@@ -309,7 +700,8 @@
                     borderColor: palette.border,
                     borderWidth: 1,
                     displayColors: false,
-                    padding: 10,
+                    padding: 8,
+                    formatValue: (value) => `${Math.round(Number(value) || 0).toLocaleString()} KPM`,
                 },
             };
         }
@@ -321,6 +713,7 @@
                     ticks: {
                         color: palette.subtle,
                         maxTicksLimit: 6,
+                        maxRotation: 0,
                         font: { size: 9 }
                     },
                     grid: { color: palette.grid },
@@ -338,8 +731,50 @@
             };
         }
 
+        let chart = null;
+
+        function applyChartTheme() {
+            if (!chart) return;
+            const palette = themePalette();
+            chart.data.datasets[0].borderColor = palette.keyboard;
+            chart.data.datasets[0].backgroundColor = palette.keyboardFill;
+            chart.data.datasets[0].pointBackgroundColor = palette.keyboard;
+            chart.options.plugins = chartPlugins();
+            chart.options.scales = chartScales();
+            chart.update('none');
+        }
+
+        function applyTheme(theme, persist = false) {
+            const normalized = normalizeTheme(theme);
+            document.body.dataset.theme = normalized;
+            document.documentElement.dataset.theme = normalized;
+            themeButtons.forEach((btn) => {
+                const active = btn.dataset.themeValue === normalized;
+                btn.classList.toggle('is-active', active);
+                btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+            if (persist) {
+                writeStoredTheme(normalized);
+            }
+            applyChartTheme();
+        }
+
+        applyTheme(readStoredTheme(), false);
+
+        themeButtons.forEach((btn) => {
+            btn.addEventListener('click', () => {
+                applyTheme(btn.dataset.themeValue, true);
+            });
+        });
+
+        window.addEventListener('storage', (event) => {
+            if (event.key === THEME_STORAGE_KEY || event.key === null) {
+                applyTheme(readStoredTheme(), false);
+            }
+        });
+
         const ctx = document.getElementById('miniChart').getContext('2d');
-        const chart = new Chart(ctx, {
+        chart = new Chart(ctx, {
             type: 'line',
             data: {
                 labels: [],
@@ -349,8 +784,8 @@
                     borderColor: themePalette().keyboard,
                     backgroundColor: themePalette().keyboardFill,
                     fill: true,
-                    tension: 0.28,
-                    borderWidth: 2,
+                    tension: 0.26,
+                    borderWidth: 1.85,
                     pointRadius: 0,
                     pointHoverRadius: 4,
                     pointBackgroundColor: themePalette().keyboard,
@@ -364,14 +799,77 @@
             }
         });
 
-        function applyChartTheme() {
-            const palette = themePalette();
-            chart.data.datasets[0].borderColor = palette.keyboard;
-            chart.data.datasets[0].backgroundColor = palette.keyboardFill;
-            chart.data.datasets[0].pointBackgroundColor = palette.keyboard;
-            chart.options.plugins = chartPlugins();
-            chart.options.scales = chartScales();
-            chart.update('none');
+        function formatDistance(pixels) {
+            const px = Number(pixels) || 0;
+            const meters = px / PIXELS_PER_METER;
+            if (meters <= 0) return '0 m';
+            if (meters >= 1000) {
+                const km = meters / 1000;
+                return `${km >= 10 ? km.toFixed(1) : km.toFixed(2)} km`;
+            }
+            return `${meters >= 10 ? meters.toFixed(1) : meters.toFixed(2)} m`;
+        }
+
+        function formatCallMinutes(minutes) {
+            const mins = Math.round(Number(minutes) || 0);
+            if (mins <= 0) return '';
+            if (mins >= 60) {
+                const h = Math.floor(mins / 60);
+                const m = mins % 60;
+                return m > 0 ? `${h}h ${m}m (1h)` : `${h}h (1h)`;
+            }
+            return `${mins}m (1h)`;
+        }
+
+        function updateMouseStrip(mouseData) {
+            const mouse = mouseData || {};
+            const clicks = (Number(mouse.clicks_left) || 0) + (Number(mouse.clicks_right) || 0);
+            const pages = Math.round((Number(mouse.scroll) || 0) / 100);
+
+            document.getElementById('mouseDistance').textContent = formatDistance(mouse.distance);
+            const clickWord = clicks === 1 ? 'click' : 'clicks';
+            const pageWord = pages === 1 ? 'page' : 'pages';
+            document.getElementById('mouseDetails').textContent =
+                `${clicks.toLocaleString()} ${clickWord} · ${pages.toLocaleString()} ${pageWord}`;
+        }
+
+        function updateCallStrip(vcData, callMinutesRaw) {
+            const vc = vcData || {};
+            const inCall = Boolean(vc.in_call);
+            const activeApps = [...new Set([
+                ...(Array.isArray(vc.camera_users) ? vc.camera_users : []),
+                ...(Array.isArray(vc.microphone_users) ? vc.microphone_users : []),
+            ].filter(Boolean))];
+
+            const dotEl = document.getElementById('callDot');
+            const stateEl = document.getElementById('callState');
+            const detailsEl = document.getElementById('callDetails');
+            const badgeEl = document.getElementById('callWindowBadge');
+
+            dotEl.classList.toggle('is-live', inCall);
+            stateEl.classList.toggle('is-in-call', inCall);
+
+            if (inCall) {
+                const label = activeApps.length > 0 ? `In call • ${activeApps.join(', ')}` : 'In call';
+                stateEl.textContent = label;
+                stateEl.title = label;
+            } else {
+                stateEl.textContent = 'Idle';
+                stateEl.removeAttribute('title');
+            }
+
+            const camText = `Cam ${vc.camera_active ? 'on' : 'off'}`;
+            const micText = `Mic ${vc.microphone_active ? 'on' : 'off'}`;
+            detailsEl.textContent = `${camText} · ${micText}`;
+
+            const callBadgeText = formatCallMinutes(callMinutesRaw);
+            if (callBadgeText) {
+                badgeEl.textContent = callBadgeText;
+                badgeEl.hidden = false;
+            } else {
+                badgeEl.textContent = '';
+                badgeEl.hidden = true;
+            }
         }
 
         let miniAbortController = null;
@@ -395,9 +893,10 @@
                     return;
                 }
 
+                const history = Array.isArray(data.history) ? data.history : [];
                 let currentKPM = 0;
-                if (Array.isArray(data.history) && data.history.length > 0) {
-                    const recent = data.history.slice(-2);
+                if (history.length > 0) {
+                    const recent = history.slice(-2);
                     const latest = recent[recent.length - 1];
                     const previous = recent.length > 1 ? recent[0] : null;
                     if (latest && latest.count > 0) {
@@ -407,35 +906,73 @@
                     }
                 }
 
-                document.getElementById('currentKPM').textContent = currentKPM;
-                document.getElementById('totalKeys').textContent = data.total.toLocaleString();
-                document.getElementById('maxKPM').textContent = data.kpm.max.toLocaleString();
-                document.getElementById('avgKPM').textContent = data.kpm.avg.toFixed(1);
+                const kpm = data.kpm || {};
+                const wallAvg = Number(kpm.avg) || 0;
+                const activeAvg = Number(kpm.active_avg) > 0 ? Number(kpm.active_avg) : wallAvg;
+                const maxKPM = Number(kpm.max) || 0;
+                const totalKeys = Number(data.total) || 0;
+                const activeMinutes = typeof kpm.active_minutes === 'number'
+                    ? kpm.active_minutes
+                    : history.filter((p) => p && p.count > 0).length;
 
-                const last30 = (data.history || []).slice(-30);
-                chart.data.labels = last30.map(point => {
+                document.getElementById('currentKPM').textContent = currentKPM.toLocaleString();
+                document.getElementById('avgKPM').textContent = activeAvg.toFixed(1);
+                document.getElementById('wallKPM').textContent = `${wallAvg.toFixed(1)} wall avg`;
+                document.getElementById('maxKPM').textContent = maxKPM.toLocaleString();
+                document.getElementById('totalKeys').textContent = totalKeys.toLocaleString();
+                document.getElementById('activeTime').textContent = `${activeMinutes}m`;
+
+                updateMouseStrip(data.mouse);
+                updateCallStrip(data.video_call, data.call_minutes);
+
+                const last30 = history.slice(-30);
+                chart.data.labels = last30.map((point) => {
                     const date = new Date(point.time * 1000);
                     return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
                 });
-                chart.data.datasets[0].data = last30.map(point => point.count);
+                chart.data.datasets[0].data = last30.map((point) => point.count);
                 chart.update('none');
 
-                document.getElementById('lastUpdate').textContent =
-                    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                const nowStr = new Date().toLocaleTimeString([], {
+                    hour12: false,
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                });
+                miniMeta.classList.remove('is-error');
+                miniMeta.classList.add('is-live');
+                lastUpdateEl.textContent = `Live · ${nowStr}`;
+
+                const host = typeof data.local_machine === 'string' ? data.local_machine.trim() : '';
+                if (host) {
+                    hostLabelEl.textContent = host;
+                    hostLabelEl.title = host;
+                    hostLabelEl.hidden = false;
+                } else {
+                    hostLabelEl.textContent = '';
+                    hostLabelEl.hidden = true;
+                }
             } catch (error) {
                 if (error && error.name === 'AbortError') {
                     return;
                 }
                 console.error('Error fetching stats:', error);
-                document.getElementById('lastUpdate').textContent = 'Update failed';
+                miniMeta.classList.remove('is-live');
+                miniMeta.classList.add('is-error');
+                lastUpdateEl.textContent = 'Offline · Retry failed';
             }
         }
 
         const colorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+        const handleSchemeChange = () => {
+            if ((document.body.dataset.theme || 'system') === 'system') {
+                applyChartTheme();
+            }
+        };
         if (typeof colorSchemeQuery.addEventListener === 'function') {
-            colorSchemeQuery.addEventListener('change', applyChartTheme);
+            colorSchemeQuery.addEventListener('change', handleSchemeChange);
         } else if (typeof colorSchemeQuery.addListener === 'function') {
-            colorSchemeQuery.addListener(applyChartTheme);
+            colorSchemeQuery.addListener(handleSchemeChange);
         }
 
         document.addEventListener('visibilitychange', () => {

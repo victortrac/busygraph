@@ -438,7 +438,7 @@ func openQuickStats() {
 	defer w.Destroy()
 
 	w.SetTitle("BusyGraph Quick Stats")
-	w.SetSize(460, 520, webview.HintNone)
+	w.SetSize(460, 560, webview.HintNone)
 	w.Navigate(localURL(*listenAddr, "/mini"))
 	w.Run()
 }
