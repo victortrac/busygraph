@@ -418,6 +418,10 @@
             color: var(--border-strong);
         }
 
+        .heatmap-canvas-wrap {
+            position: relative;
+        }
+
         .canvas-scroll {
             overflow-x: auto;
             padding-bottom: 2px;
@@ -611,7 +615,7 @@
 
         .window-context {
             display: flex;
-            align-items: baseline;
+            align-items: center;
             flex-wrap: wrap;
             gap: 6px 10px;
         }
@@ -621,6 +625,35 @@
             font-size: 0.84rem;
             font-weight: 600;
             color: var(--text);
+        }
+
+        .toolbar-busy {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 2px 8px;
+            border: 1px solid var(--border);
+            border-radius: 999px;
+            background: var(--panel-subtle);
+            color: var(--muted);
+            font-size: 0.71rem;
+            font-weight: 600;
+            line-height: 1.2;
+            white-space: nowrap;
+        }
+
+        .toolbar-busy.is-hidden {
+            display: none;
+        }
+
+        .toolbar-busy-spinner {
+            width: 11px;
+            height: 11px;
+            border-radius: 999px;
+            border: 1.75px solid var(--spinner-track);
+            border-top-color: var(--accent-keyboard);
+            animation: spin 0.72s linear infinite;
+            flex-shrink: 0;
         }
 
         /* Windowed Telemetry Sections */
@@ -704,6 +737,7 @@
             font-weight: 700;
             letter-spacing: -0.03em;
             line-height: 1.08;
+            transition: opacity 120ms ease;
         }
 
         .metric-sub {
@@ -714,6 +748,12 @@
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+            transition: opacity 120ms ease;
+        }
+
+        .metric-strip.is-loading .metric-value,
+        .metric-strip.is-loading .metric-sub {
+            opacity: 0.58;
         }
 
         /* Charts */
@@ -798,11 +838,13 @@
         .chart-spinner {
             position: absolute;
             inset: 0;
+            z-index: 4;
             display: flex;
             align-items: center;
             justify-content: center;
             border-radius: 8px;
             background: var(--surface-overlay);
+            pointer-events: none;
         }
 
         .chart-spinner.is-hidden {
@@ -810,12 +852,24 @@
         }
 
         .spinner {
-            width: 20px;
-            height: 20px;
+            width: 22px;
+            height: 22px;
             border-radius: 999px;
-            border: 2px solid var(--spinner-track);
+            border: 2.5px solid var(--spinner-track);
+            border-top-color: var(--accent-keyboard);
+            animation: spin 0.72s linear infinite;
+        }
+
+        .spinner--keyboard {
+            border-top-color: var(--accent-keyboard);
+        }
+
+        .spinner--mouse {
+            border-top-color: var(--accent-mouse);
+        }
+
+        .spinner--call {
             border-top-color: var(--accent-call);
-            animation: spin 0.75s linear infinite;
         }
 
         /* Floating Custom Tooltip */
@@ -978,8 +1032,13 @@
                             </div>
                         </div>
                     </div>
-                    <div class="canvas-scroll">
-                        <canvas id="heatmapCanvas" role="img" aria-label="Unified daily timeline heatmap of input activity and video calls" tabindex="0"></canvas>
+                    <div class="heatmap-canvas-wrap">
+                        <div class="canvas-scroll">
+                            <canvas id="heatmapCanvas" role="img" aria-label="Unified daily timeline heatmap of input activity and video calls" tabindex="0"></canvas>
+                        </div>
+                        <div id="heatmapSpinner" class="chart-spinner is-hidden" aria-hidden="true">
+                            <div class="spinner spinner--keyboard"></div>
+                        </div>
                     </div>
                     <div class="day-inspector" id="dayInspector" hidden>
                         <div class="inspector-head">
@@ -1030,6 +1089,10 @@
                 <div class="window-context">
                     <span class="zone-tag">Windowed Telemetry</span>
                     <p class="window-summary" id="rangeSummary">Last 24 hours · 0m active</p>
+                    <span id="rangeBusyIndicator" class="toolbar-busy is-hidden" role="status" aria-live="polite">
+                        <span class="toolbar-busy-spinner" aria-hidden="true"></span>
+                        <span>Updating…</span>
+                    </span>
                 </div>
                 <div class="range-control" role="group" aria-label="Select dashboard range">
                     <button type="button" class="range-btn" data-range="1h" aria-pressed="false">1H</button>
@@ -1047,7 +1110,7 @@
                         <h2>Window Summary</h2>
                     </div>
                 </div>
-                <div class="metric-strip">
+                <div class="metric-strip" id="overviewMetricStrip">
                     <article class="metric-cell">
                         <p class="metric-label" id="ovLabel1">Active Time</p>
                         <p class="metric-value" id="ovValue1">0m</p>
@@ -1073,7 +1136,7 @@
                         <h2>Typing Profile</h2>
                     </div>
                 </div>
-                <div class="metric-strip">
+                <div class="metric-strip" id="keyboardMetricStrip">
                     <article class="metric-cell">
                         <p class="metric-label">Total Keystrokes</p>
                         <p class="metric-value" id="totalKeystrokes">0</p>
@@ -1098,6 +1161,9 @@
                         </div>
                         <div class="chart-wrap">
                             <canvas id="historyChart" role="img" aria-label="Keystrokes cadence history chart" tabindex="0"></canvas>
+                            <div id="historySpinner" class="chart-spinner is-hidden" aria-hidden="true">
+                                <div class="spinner spinner--keyboard"></div>
+                            </div>
                         </div>
                     </article>
                     <article class="chart-panel">
@@ -1111,6 +1177,9 @@
                         </div>
                         <div class="chart-wrap">
                             <canvas id="keysChart" role="img" aria-label="Top keys frequency bar chart" tabindex="0"></canvas>
+                            <div id="keysSpinner" class="chart-spinner is-hidden" aria-hidden="true">
+                                <div class="spinner spinner--keyboard"></div>
+                            </div>
                         </div>
                     </article>
                 </div>
@@ -1123,7 +1192,7 @@
                         <h2>Pointer Activity</h2>
                     </div>
                 </div>
-                <div class="metric-strip">
+                <div class="metric-strip" id="mouseMetricStrip">
                     <article class="metric-cell">
                         <p class="metric-label">Distance Travelled</p>
                         <p class="metric-value" id="mouseDist">0 m</p>
@@ -1147,6 +1216,9 @@
                     </div>
                     <div class="chart-wrap chart-wrap--compact">
                         <canvas id="mouseChart" role="img" aria-label="Pointer distance history chart" tabindex="0"></canvas>
+                        <div id="mouseSpinner" class="chart-spinner is-hidden" aria-hidden="true">
+                            <div class="spinner spinner--mouse"></div>
+                        </div>
                     </div>
                 </article>
             </section>
@@ -1162,7 +1234,7 @@
                         <span id="callStatusText" class="status-caption">Idle</span>
                     </div>
                 </div>
-                <div class="metric-strip">
+                <div class="metric-strip" id="callMetricStrip">
                     <article class="metric-cell">
                         <p class="metric-label">Time in Calls</p>
                         <p class="metric-value" id="callMinutes">0m</p>
@@ -1187,8 +1259,8 @@
                         </div>
                         <div class="chart-wrap chart-wrap--compact">
                             <canvas id="callAppsChart" role="img" aria-label="Call time by application bar chart" tabindex="0"></canvas>
-                            <div id="callAppsSpinner" class="chart-spinner is-hidden">
-                                <div class="spinner"></div>
+                            <div id="callAppsSpinner" class="chart-spinner is-hidden" aria-hidden="true">
+                                <div class="spinner spinner--call"></div>
                             </div>
                         </div>
                     </article>
@@ -1199,8 +1271,8 @@
                         </div>
                         <div class="chart-wrap chart-wrap--compact">
                             <canvas id="callDailyChart" role="img" aria-label="Call minutes timeline bar chart" tabindex="0"></canvas>
-                            <div id="callDailySpinner" class="chart-spinner is-hidden">
-                                <div class="spinner"></div>
+                            <div id="callDailySpinner" class="chart-spinner is-hidden" aria-hidden="true">
+                                <div class="spinner spinner--call"></div>
                             </div>
                         </div>
                     </article>
@@ -1236,14 +1308,38 @@
         let lastMachineSignature = '';
         let lastStatsData = null;
         let lastVCStats = null;
+        let lastVCStatsKey = '';
+        let lastCalendarSignature = '';
         let cachedCalendarMap = {};
         let cachedHeatmapPoints = [];
         let cachedCallHeatmapPoints = [];
+
+        const SPINNER_SHOW_DELAY_MS = 70;
+        const SPINNER_MIN_VISIBLE_MS = 160;
+        const PREFETCH_RANGES = ['1h', '7d', '30d', '1y'];
+
+        const rangeCache = new Map();
+        const machineCalendarState = new Map();
+        const machineHeatmapCache = new Map();
 
         let requestGeneration = 0;
         let statsAbortController = null;
         let vcStatsAbortController = null;
         let heatmapAbortController = null;
+        let foregroundStatsInFlight = false;
+        let foregroundVCInFlight = false;
+        let foregroundHeatmapInFlight = false;
+
+        let initialStatsSettled = false;
+        let initialVCSettled = false;
+        let initialHeatmapsSettled = false;
+        let calendarRefreshDue = false;
+
+        let prefetchGeneration = 0;
+        let prefetchAbortController = null;
+        let prefetchTimerId = null;
+        let prefetchIdleId = null;
+
         let resizeRedrawTimer = null;
         let didInitialHeatmapScroll = false;
         let didInitialCalendarScroll = false;
@@ -1252,12 +1348,183 @@
         const themeButtons = Array.from(document.querySelectorAll('[data-theme-opt]'));
         const layerButtons = Array.from(document.querySelectorAll('[data-layer]'));
         const keyFilterButtons = Array.from(document.querySelectorAll('[data-key-filter]'));
+        const rangeControlEl = document.querySelector('.range-control');
         const rangeSummaryEl = document.getElementById('rangeSummary');
+        const rangeBusyIndicatorEl = document.getElementById('rangeBusyIndicator');
         const pollBadgeEl = document.getElementById('pollBadge');
         const pollStatusTextEl = document.getElementById('pollStatusText');
         const machineControlEl = document.getElementById('machineControl');
         const floatingTooltipEl = document.getElementById('floatingTooltip');
         const activityCanvas = document.getElementById('heatmapCanvas');
+
+        const heatmapSpinnerEl = document.getElementById('heatmapSpinner');
+        const historySpinnerEl = document.getElementById('historySpinner');
+        const keysSpinnerEl = document.getElementById('keysSpinner');
+        const mouseSpinnerEl = document.getElementById('mouseSpinner');
+        const callAppsSpinnerEl = document.getElementById('callAppsSpinner');
+        const callDailySpinnerEl = document.getElementById('callDailySpinner');
+
+        const overviewMetricStripEl = document.getElementById('overviewMetricStrip');
+        const keyboardMetricStripEl = document.getElementById('keyboardMetricStrip');
+        const mouseMetricStripEl = document.getElementById('mouseMetricStrip');
+        const callMetricStripEl = document.getElementById('callMetricStrip');
+
+        const fmtTimeShort = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+        const fmtMonthDay = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+        const fmtMonthDayHour = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric', hour: 'numeric' });
+        const fmtWeekdayMonthDay = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+        const fmtFullDate = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+        const fmtMonthShort = new Intl.DateTimeFormat(undefined, { month: 'short' });
+
+        function normalizeMachineKey(machine) {
+            return String(machine || 'all').trim() || 'all';
+        }
+
+        function getRangeCacheKey(machine, range) {
+            return `${normalizeMachineKey(machine)}|${range}`;
+        }
+
+        function upsertRangeCache(machine, range, patch) {
+            const key = getRangeCacheKey(machine, range);
+            const prev = rangeCache.get(key) || { stats: null, vcStats: null, fetchedAt: 0 };
+            rangeCache.set(key, {
+                stats: patch.stats !== undefined ? patch.stats : prev.stats,
+                vcStats: patch.vcStats !== undefined ? patch.vcStats : prev.vcStats,
+                fetchedAt: Date.now(),
+            });
+        }
+
+        function createFlickerFreeLoader(onStateChange) {
+            let activeToken = 0;
+            let isPending = false;
+            let isVisible = false;
+            let switchMode = false;
+            let visibleSince = 0;
+            let showTimer = null;
+            let hideTimer = null;
+
+            function clearTimers() {
+                if (showTimer !== null) {
+                    clearTimeout(showTimer);
+                    showTimer = null;
+                }
+                if (hideTimer !== null) {
+                    clearTimeout(hideTimer);
+                    hideTimer = null;
+                }
+            }
+
+            function emit(nextVisible) {
+                const changed = isVisible !== nextVisible;
+                isVisible = nextVisible;
+                if (changed && nextVisible) {
+                    visibleSince = performance.now();
+                }
+                if (!nextVisible) {
+                    switchMode = false;
+                }
+                onStateChange(isVisible, switchMode);
+            }
+
+            return {
+                begin(opts = {}) {
+                    activeToken += 1;
+                    const token = activeToken;
+                    isPending = true;
+                    switchMode = Boolean(opts.isSwitch) || (isVisible && switchMode);
+
+                    if (hideTimer !== null) {
+                        clearTimeout(hideTimer);
+                        hideTimer = null;
+                    }
+
+                    if (isVisible) {
+                        onStateChange(true, switchMode);
+                    } else {
+                        if (showTimer !== null) {
+                            clearTimeout(showTimer);
+                        }
+                        showTimer = setTimeout(() => {
+                            showTimer = null;
+                            if (isPending && token === activeToken) {
+                                emit(true);
+                            }
+                        }, SPINNER_SHOW_DELAY_MS);
+                    }
+                    return token;
+                },
+                end(token) {
+                    if (token !== activeToken) return;
+                    isPending = false;
+                    if (showTimer !== null) {
+                        clearTimeout(showTimer);
+                        showTimer = null;
+                    }
+                    if (!isVisible) return;
+
+                    const elapsed = performance.now() - visibleSince;
+                    const remaining = SPINNER_MIN_VISIBLE_MS - elapsed;
+                    if (remaining <= 0) {
+                        emit(false);
+                    } else {
+                        if (hideTimer !== null) clearTimeout(hideTimer);
+                        hideTimer = setTimeout(() => {
+                            hideTimer = null;
+                            if (!isPending) {
+                                emit(false);
+                            }
+                        }, remaining);
+                    }
+                },
+                cancelImmediate() {
+                    activeToken += 1;
+                    isPending = false;
+                    clearTimers();
+                    if (isVisible || switchMode) {
+                        emit(false);
+                    }
+                },
+                isVisible() {
+                    return isVisible;
+                },
+                isSwitch() {
+                    return switchMode;
+                },
+            };
+        }
+
+        let statsLoader = null;
+        let vcLoader = null;
+
+        function syncToolbarBusyIndicator() {
+            const showBusy = Boolean(
+                (statsLoader && statsLoader.isVisible() && statsLoader.isSwitch()) ||
+                (vcLoader && vcLoader.isVisible() && vcLoader.isSwitch())
+            );
+            rangeBusyIndicatorEl.classList.toggle('is-hidden', !showBusy);
+        }
+
+        statsLoader = createFlickerFreeLoader((visible, isSwitch) => {
+            historySpinnerEl.classList.toggle('is-hidden', !visible);
+            keysSpinnerEl.classList.toggle('is-hidden', !visible);
+            mouseSpinnerEl.classList.toggle('is-hidden', !visible);
+            const dimStrips = Boolean(visible && isSwitch);
+            overviewMetricStripEl.classList.toggle('is-loading', dimStrips);
+            keyboardMetricStripEl.classList.toggle('is-loading', dimStrips);
+            mouseMetricStripEl.classList.toggle('is-loading', dimStrips);
+            syncToolbarBusyIndicator();
+        });
+
+        vcLoader = createFlickerFreeLoader((visible, isSwitch) => {
+            callAppsSpinnerEl.classList.toggle('is-hidden', !visible);
+            callDailySpinnerEl.classList.toggle('is-hidden', !visible);
+            callMetricStripEl.classList.toggle('is-loading', Boolean(visible && isSwitch));
+            syncToolbarBusyIndicator();
+        });
+
+        const heatmapLoader = createFlickerFreeLoader((visible) => {
+            heatmapSpinnerEl.classList.toggle('is-hidden', !visible);
+        });
 
         function escapeHtml(value) {
             return String(value ?? '')
@@ -1496,18 +1763,60 @@
 
         /* Multi-Machine Federation Control */
         function setMachine(machine) {
-            const next = machine || 'all';
+            const next = normalizeMachineKey(machine);
             if (next === selectedMachine) return;
+
+            pauseAndAbortPrefetch();
             selectedMachine = next;
             requestGeneration += 1;
             if (statsAbortController) statsAbortController.abort();
             if (vcStatsAbortController) vcStatsAbortController.abort();
             if (heatmapAbortController) heatmapAbortController.abort();
             syncMachineButtonsActive();
-            updateWindowSummary();
-            fetchStats();
-            fetchVideoCallStats(true);
-            refreshHeatmaps();
+
+            const cachedCal = machineCalendarState.get(selectedMachine);
+            if (cachedCal) {
+                renderActivityCalendar(cachedCal.calendar);
+            }
+
+            const cachedHm = machineHeatmapCache.get(selectedMachine);
+            if (cachedHm) {
+                heatmapLoader.cancelImmediate();
+                setHeatmapPoints(cachedHm.activity, cachedHm.calls);
+                renderUnifiedHeatmap();
+            }
+
+            const cacheKey = getRangeCacheKey(selectedMachine, currentRange);
+            const cachedRange = rangeCache.get(cacheKey);
+            const hasCachedStats = Boolean(cachedRange && cachedRange.stats);
+            const hasCachedVC = Boolean(cachedRange && cachedRange.vcStats);
+
+            if (hasCachedStats && hasCachedVC) {
+                statsLoader.cancelImmediate();
+                vcLoader.cancelImmediate();
+                lastStatsData = cachedRange.stats;
+                lastVCStats = cachedRange.vcStats;
+                lastVCStatsKey = cacheKey;
+                renderStatsPayload(cachedRange.stats, currentRange, { updateCalendar: false, skipOverview: true });
+                renderVideoCallStatsPayload(cachedRange.vcStats, currentRange, selectedMachine);
+                fetchStats({ background: true, includeCalendar: true });
+                fetchVideoCallStats({ background: true });
+            } else {
+                if (hasCachedStats) {
+                    statsLoader.cancelImmediate();
+                    renderStatsPayload(cachedRange.stats, currentRange, { updateCalendar: false });
+                } else {
+                    updatePendingWindowSummary();
+                }
+                if (hasCachedVC) {
+                    vcLoader.cancelImmediate();
+                    renderVideoCallStatsPayload(cachedRange.vcStats, currentRange, selectedMachine);
+                }
+                fetchStats({ background: hasCachedStats, isSwitch: !hasCachedStats, includeCalendar: true });
+                fetchVideoCallStats({ background: hasCachedVC, isSwitch: !hasCachedVC });
+            }
+
+            refreshHeatmaps({ background: Boolean(cachedHm), isSwitch: !cachedHm });
         }
 
         function syncMachineButtonsActive() {
@@ -1880,18 +2189,18 @@
         }
 
         /* Formatting & Rendering Windowed Telemetry */
-        function formatHistoryBucketLabel(unixSeconds, bucketSec) {
-            const date = new Date(unixSeconds * 1000);
+        function formatHistoryBucketLabel(unixSeconds, bucketSec, rangeForFmt = currentRange) {
+            const ms = unixSeconds * 1000;
             if (bucketSec >= 86400) {
-                return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+                return fmtMonthDay.format(ms);
             }
             if (bucketSec >= 3600) {
-                if (currentRange === '24h') {
-                    return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                if (rangeForFmt === '24h') {
+                    return fmtTimeShort.format(ms);
                 }
-                return date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric' });
+                return fmtMonthDayHour.format(ms);
             }
-            return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            return fmtTimeShort.format(ms);
         }
 
         function resolveActiveMinutes(data) {
@@ -1928,9 +2237,16 @@
             rangeSummaryEl.textContent = `${meta.label} · ${formatDuration(activeMin)} active${hostPart}`;
         }
 
+        function updatePendingWindowSummary() {
+            const meta = RANGE_META[currentRange] || RANGE_META['24h'];
+            const hostPart = selectedMachine !== 'all' ? ` · ${selectedMachine}` : '';
+            rangeSummaryEl.textContent = `${meta.label}${hostPart}`;
+        }
+
         function renderOverview() {
             const data = lastStatsData;
-            const vc = lastVCStats;
+            const activeKey = getRangeCacheKey(selectedMachine, currentRange);
+            const vc = lastVCStatsKey === activeKey ? lastVCStats : null;
             const meta = RANGE_META[currentRange] || RANGE_META['24h'];
             const activeMin = resolveActiveMinutes(data);
             const callMin = resolveCallMinutes(data, vc);
@@ -2045,7 +2361,19 @@
         /* Unified Daily Timeline Heatmap + Hover Crosshair + Day Inspector */
         let heatmapState = null;
         let heatmapHover = null;
+        let heatmapModelVersion = 1;
+        let cachedHeatmapModel = null;
+        let cachedHeatmapModelKey = '';
+        let lastHeatmapBaseKey = '';
+        const heatmapBaseCanvas = document.createElement('canvas');
         const heatmapBufferCanvas = document.createElement('canvas');
+
+        function setHeatmapPoints(activityPts, callPts) {
+            cachedHeatmapPoints = Array.isArray(activityPts) ? activityPts : [];
+            cachedCallHeatmapPoints = Array.isArray(callPts) ? callPts : [];
+            heatmapModelVersion += 1;
+            cachedHeatmapModel = null;
+        }
 
         function formatLocalDayKey(date) {
             return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -2056,10 +2384,7 @@
             return new Date(y, m - 1, d);
         }
 
-        function buildTimelineDays(dayKeySet) {
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-
+        function buildTimelineDays(dayKeySet, today) {
             const minStart = new Date(today);
             minStart.setDate(today.getDate() - 29);
 
@@ -2080,53 +2405,99 @@
             return days;
         }
 
-        function buildHeatmapDataModel() {
+        function createFastDayMinuteResolver() {
+            let curStart = -Infinity;
+            let curEnd = -Infinity;
+            let curKey = '';
+            let curStandardDay = false;
+
+            return function resolve(ts) {
+                if (ts >= curStart && ts < curEnd) {
+                    if (curStandardDay) {
+                        return { dayKey: curKey, min: Math.floor((ts - curStart) / 60) };
+                    }
+                    const d = new Date(ts * 1000);
+                    return { dayKey: curKey, min: d.getHours() * 60 + d.getMinutes() };
+                }
+
+                const d = new Date(ts * 1000);
+                const y = d.getFullYear();
+                const m = d.getMonth();
+                const day = d.getDate();
+                curKey = `${y}-${String(m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                curStart = Math.floor(new Date(y, m, day, 0, 0, 0, 0).getTime() / 1000);
+                curEnd = Math.floor(new Date(y, m, day + 1, 0, 0, 0, 0).getTime() / 1000);
+                curStandardDay = (curEnd - curStart) === 86400;
+
+                const min = curStandardDay
+                    ? Math.floor((ts - curStart) / 60)
+                    : (d.getHours() * 60 + d.getMinutes());
+                return { dayKey: curKey, min };
+            };
+        }
+
+        function buildHeatmapDataModel(todayOverride) {
+            const today = todayOverride ? new Date(todayOverride) : new Date();
+            today.setHours(0, 0, 0, 0);
+
             const inputByDay = {};
             const callByDay = {};
             const positiveValues = [];
             const daySet = new Set();
+            const resolveTs = createFastDayMinuteResolver();
 
-            (cachedHeatmapPoints || []).forEach((pt) => {
-                if (!pt || typeof pt.ts !== 'number') return;
-                const d = new Date(pt.ts * 1000);
-                const dayKey = formatLocalDayKey(d);
-                const min = d.getHours() * 60 + d.getMinutes();
+            const rawInput = cachedHeatmapPoints || [];
+            for (let i = 0; i < rawInput.length; i++) {
+                const pt = rawInput[i];
+                if (!pt || typeof pt.ts !== 'number') continue;
+                const { dayKey, min } = resolveTs(pt.ts);
                 daySet.add(dayKey);
-                if (!inputByDay[dayKey]) inputByDay[dayKey] = {};
-                if (!inputByDay[dayKey][min]) {
-                    inputByDay[dayKey][min] = { value: 0, keys: 0, mousePx: 0, hasBreakdown: false };
+                let dayRow = inputByDay[dayKey];
+                if (!dayRow) {
+                    dayRow = {};
+                    inputByDay[dayKey] = dayRow;
                 }
-                const cell = inputByDay[dayKey][min];
+                let cell = dayRow[min];
+                if (!cell) {
+                    cell = { value: 0, keys: 0, mousePx: 0, hasBreakdown: false };
+                    dayRow[min] = cell;
+                }
                 cell.value += Number(pt.value) || 0;
                 if (typeof pt.keys === 'number' || typeof pt.mouse_px === 'number') {
                     cell.keys += Number(pt.keys) || 0;
                     cell.mousePx += Number(pt.mouse_px) || 0;
                     cell.hasBreakdown = true;
                 }
-            });
+            }
 
-            Object.keys(inputByDay).forEach((dayKey) => {
-                const row = inputByDay[dayKey];
-                Object.keys(row).forEach((mKey) => {
-                    const v = row[mKey].value;
+            const inputDays = Object.keys(inputByDay);
+            for (let i = 0; i < inputDays.length; i++) {
+                const row = inputByDay[inputDays[i]];
+                const mins = Object.keys(row);
+                for (let j = 0; j < mins.length; j++) {
+                    const v = row[mins[j]].value;
                     if (v > 0) positiveValues.push(v);
-                });
-            });
+                }
+            }
 
-            (cachedCallHeatmapPoints || []).forEach((pt) => {
-                if (!pt || typeof pt.ts !== 'number' || !(pt.value > 0)) return;
-                const d = new Date(pt.ts * 1000);
-                const dayKey = formatLocalDayKey(d);
-                const min = d.getHours() * 60 + d.getMinutes();
+            const rawCalls = cachedCallHeatmapPoints || [];
+            for (let i = 0; i < rawCalls.length; i++) {
+                const pt = rawCalls[i];
+                if (!pt || typeof pt.ts !== 'number' || !(pt.value > 0)) continue;
+                const { dayKey, min } = resolveTs(pt.ts);
                 daySet.add(dayKey);
-                if (!callByDay[dayKey]) callByDay[dayKey] = {};
-                callByDay[dayKey][min] = {
+                let dayRow = callByDay[dayKey];
+                if (!dayRow) {
+                    dayRow = {};
+                    callByDay[dayKey] = dayRow;
+                }
+                dayRow[min] = {
                     inCall: true,
-                    app: pt.app ? String(pt.app) : (callByDay[dayKey][min] ? callByDay[dayKey][min].app : ''),
+                    app: pt.app ? String(pt.app) : (dayRow[min] ? dayRow[min].app : ''),
                 };
-            });
+            }
 
-            const days = buildTimelineDays(daySet);
+            const days = buildTimelineDays(daySet, today);
             const p95 = computePercentile(positiveValues, 0.95);
 
             return {
@@ -2138,9 +2509,23 @@
             };
         }
 
+        function getHeatmapDataModel() {
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const todayKey = formatLocalDayKey(today);
+            const modelKey = `${heatmapModelVersion}:${todayKey}`;
+            if (cachedHeatmapModel && cachedHeatmapModelKey === modelKey) {
+                return cachedHeatmapModel;
+            }
+            cachedHeatmapModel = buildHeatmapDataModel(today);
+            cachedHeatmapModel.version = modelKey;
+            cachedHeatmapModelKey = modelKey;
+            return cachedHeatmapModel;
+        }
+
         function renderUnifiedHeatmap() {
             const palette = themePalette();
-            const model = buildHeatmapDataModel();
+            const model = getHeatmapDataModel();
             const days = model.days;
             const numDays = days.length;
             if (numDays === 0) return;
@@ -2171,94 +2556,134 @@
             activityCanvas.style.width = `${cssW}px`;
             activityCanvas.style.height = `${cssH}px`;
 
-            heatmapBufferCanvas.width = pixelW;
-            heatmapBufferCanvas.height = pixelH;
-
-            const bctx = heatmapBufferCanvas.getContext('2d');
-            bctx.setTransform(1, 0, 0, 1, 0, 0);
-            bctx.scale(dpr, dpr);
-
-            bctx.fillStyle = palette.panel;
-            bctx.fillRect(0, 0, cssW, cssH);
-            bctx.fillStyle = palette.panelStrong;
-            bctx.fillRect(marginLeft, marginTop, gridW, gridH);
-
             const pxPerDay = gridW / numDays;
             const pxPerMinute = gridH / 1440;
 
-            // Weekend shading
-            bctx.fillStyle = palette.weekendTint;
-            for (let i = 0; i < numDays; i++) {
-                const date = parseLocalDayKey(days[i]);
-                const dow = date.getDay();
-                if (dow === 0 || dow === 6) {
-                    const x = marginLeft + i * pxPerDay;
-                    bctx.fillRect(x, marginTop, Math.max(Math.ceil(pxPerDay), 1), gridH);
-                }
-            }
+            const baseKey = [
+                model.version,
+                heatmapLayer,
+                pixelW,
+                pixelH,
+                dpr,
+                palette.panel,
+                palette.panelStrong,
+                palette.grid,
+                palette.weekendTint,
+                palette.activityHeatLow,
+                palette.activityHeatHigh,
+                palette.call,
+                palette.subtle,
+            ].join('|');
 
-            // 3-hour horizontal guide hairlines
-            bctx.strokeStyle = palette.grid;
-            bctx.lineWidth = 1;
-            for (let hour = 3; hour < 24; hour += 3) {
-                const y = Math.round(marginTop + hour * 60 * pxPerMinute) + 0.5;
-                bctx.beginPath();
-                bctx.moveTo(marginLeft, y);
-                bctx.lineTo(marginLeft + gridW, y);
-                bctx.stroke();
-            }
+            if (baseKey !== lastHeatmapBaseKey || heatmapBaseCanvas.width !== pixelW || heatmapBaseCanvas.height !== pixelH) {
+                if (heatmapBaseCanvas.width !== pixelW) heatmapBaseCanvas.width = pixelW;
+                if (heatmapBaseCanvas.height !== pixelH) heatmapBaseCanvas.height = pixelH;
 
-            const showInput = heatmapLayer === 'combined' || heatmapLayer === 'input';
-            const showCalls = heatmapLayer === 'combined' || heatmapLayer === 'calls';
-            const normDenom = model.p95 > 0 ? model.p95 : 1;
-            const cellW = Math.max(pxPerDay - (pxPerDay > 5 ? 0.6 : 0), 1);
-            const minPxH = Math.max(pxPerMinute, 1.15);
+                const gctx = heatmapBaseCanvas.getContext('2d');
+                gctx.setTransform(1, 0, 0, 1, 0, 0);
+                gctx.clearRect(0, 0, pixelW, pixelH);
+                gctx.scale(dpr, dpr);
 
-            // Render input activity sorted ascending so peak minutes win on sub-pixel rows
-            if (showInput && model.p95 > 0) {
+                gctx.fillStyle = palette.panel;
+                gctx.fillRect(0, 0, cssW, cssH);
+                gctx.fillStyle = palette.panelStrong;
+                gctx.fillRect(marginLeft, marginTop, gridW, gridH);
+
+                // Weekend shading
+                gctx.fillStyle = palette.weekendTint;
                 for (let i = 0; i < numDays; i++) {
-                    const row = model.inputByDay[days[i]];
-                    if (!row) continue;
-                    const x = marginLeft + i * pxPerDay;
-                    const entries = Object.keys(row)
-                        .map((m) => ({ minute: parseInt(m, 10), val: row[m].value }))
-                        .filter((e) => e.val > 0)
-                        .sort((a, b) => a.val - b.val);
-
-                    for (let k = 0; k < entries.length; k++) {
-                        const intensity = Math.sqrt(Math.min(entries[k].val / normDenom, 1));
-                        bctx.fillStyle = mixHexColors(palette.activityHeatLow, palette.activityHeatHigh, intensity);
-                        const y = marginTop + entries[k].minute * pxPerMinute;
-                        bctx.fillRect(x, y, cellW, minPxH);
+                    const date = parseLocalDayKey(days[i]);
+                    const dow = date.getDay();
+                    if (dow === 0 || dow === 6) {
+                        const x = marginLeft + i * pxPerDay;
+                        gctx.fillRect(x, marginTop, Math.max(Math.ceil(pxPerDay), 1), gridH);
                     }
                 }
-            }
 
-            // Render call minutes in --accent-call
-            if (showCalls) {
-                bctx.fillStyle = palette.call;
-                const callPxH = Math.max(pxPerMinute, 1.35);
-                for (let i = 0; i < numDays; i++) {
-                    const row = model.callByDay[days[i]];
-                    if (!row) continue;
-                    const x = marginLeft + i * pxPerDay;
-                    const minutes = Object.keys(row);
-                    for (let k = 0; k < minutes.length; k++) {
-                        const m = parseInt(minutes[k], 10);
-                        const y = marginTop + m * pxPerMinute;
-                        bctx.fillRect(x, y, cellW, callPxH);
+                // 3-hour horizontal guide hairlines
+                gctx.strokeStyle = palette.grid;
+                gctx.lineWidth = 1;
+                for (let hour = 3; hour < 24; hour += 3) {
+                    const y = Math.round(marginTop + hour * 60 * pxPerMinute) + 0.5;
+                    gctx.beginPath();
+                    gctx.moveTo(marginLeft, y);
+                    gctx.lineTo(marginLeft + gridW, y);
+                    gctx.stroke();
+                }
+
+                const showInput = heatmapLayer === 'combined' || heatmapLayer === 'input';
+                const showCalls = heatmapLayer === 'combined' || heatmapLayer === 'calls';
+                const normDenom = model.p95 > 0 ? model.p95 : 1;
+                const cellW = Math.max(pxPerDay - (pxPerDay > 5 ? 0.6 : 0), 1);
+                const minPxH = Math.max(pxPerMinute, 1.15);
+
+                // Render input activity sorted ascending so peak minutes win on sub-pixel rows
+                if (showInput && model.p95 > 0) {
+                    for (let i = 0; i < numDays; i++) {
+                        const row = model.inputByDay[days[i]];
+                        if (!row) continue;
+                        const x = marginLeft + i * pxPerDay;
+                        const entries = Object.keys(row)
+                            .map((m) => ({ minute: parseInt(m, 10), val: row[m].value }))
+                            .filter((e) => e.val > 0)
+                            .sort((a, b) => a.val - b.val);
+
+                        for (let k = 0; k < entries.length; k++) {
+                            const intensity = Math.sqrt(Math.min(entries[k].val / normDenom, 1));
+                            gctx.fillStyle = mixHexColors(palette.activityHeatLow, palette.activityHeatHigh, intensity);
+                            const y = marginTop + entries[k].minute * pxPerMinute;
+                            gctx.fillRect(x, y, cellW, minPxH);
+                        }
                     }
                 }
+
+                // Render call minutes in --accent-call
+                if (showCalls) {
+                    gctx.fillStyle = palette.call;
+                    const callPxH = Math.max(pxPerMinute, 1.35);
+                    for (let i = 0; i < numDays; i++) {
+                        const row = model.callByDay[days[i]];
+                        if (!row) continue;
+                        const x = marginLeft + i * pxPerDay;
+                        const minutes = Object.keys(row);
+                        for (let k = 0; k < minutes.length; k++) {
+                            const m = parseInt(minutes[k], 10);
+                            const y = marginTop + m * pxPerMinute;
+                            gctx.fillRect(x, y, cellW, callPxH);
+                        }
+                    }
+                }
+
+                // Empty state overlay when zero recorded timeline data
+                if (!model.hasAnyData) {
+                    gctx.font = '500 12px "Avenir Next", "IBM Plex Sans", sans-serif';
+                    gctx.fillStyle = palette.subtle;
+                    gctx.textAlign = 'center';
+                    gctx.textBaseline = 'middle';
+                    gctx.fillText('No timeline activity recorded yet', marginLeft + gridW / 2, marginTop + gridH / 2);
+                }
+
+                // Y-axis hour ticks
+                gctx.fillStyle = palette.subtle;
+                gctx.font = '11px "Avenir Next", "IBM Plex Sans", sans-serif';
+                gctx.textAlign = 'right';
+                gctx.textBaseline = 'middle';
+                for (let hour = 0; hour <= 24; hour += 3) {
+                    const y = marginTop + hour * 60 * pxPerMinute;
+                    gctx.fillText(formatHour(hour === 24 ? 0 : hour), marginLeft - 6, y);
+                }
+
+                lastHeatmapBaseKey = baseKey;
             }
 
-            // Empty state overlay when zero recorded timeline data
-            if (!model.hasAnyData) {
-                bctx.font = '500 12px "Avenir Next", "IBM Plex Sans", sans-serif';
-                bctx.fillStyle = palette.subtle;
-                bctx.textAlign = 'center';
-                bctx.textBaseline = 'middle';
-                bctx.fillText('No timeline activity recorded yet', marginLeft + gridW / 2, marginTop + gridH / 2);
-            }
+            if (heatmapBufferCanvas.width !== pixelW) heatmapBufferCanvas.width = pixelW;
+            if (heatmapBufferCanvas.height !== pixelH) heatmapBufferCanvas.height = pixelH;
+
+            const bctx = heatmapBufferCanvas.getContext('2d');
+            bctx.setTransform(1, 0, 0, 1, 0, 0);
+            bctx.clearRect(0, 0, pixelW, pixelH);
+            bctx.drawImage(heatmapBaseCanvas, 0, 0);
+            bctx.scale(dpr, dpr);
 
             // Selected Day highlight outline
             if (selectedDayKey) {
@@ -2286,17 +2711,8 @@
             bctx.fillStyle = palette.keyboard;
             bctx.fillRect(spanX, marginTop + gridH + 2, spanW, 2.5);
 
-            // Y-axis hour ticks
-            bctx.fillStyle = palette.subtle;
-            bctx.font = '11px "Avenir Next", "IBM Plex Sans", sans-serif';
-            bctx.textAlign = 'right';
-            bctx.textBaseline = 'middle';
-            for (let hour = 0; hour <= 24; hour += 3) {
-                const y = marginTop + hour * 60 * pxPerMinute;
-                bctx.fillText(formatHour(hour === 24 ? 0 : hour), marginLeft - 6, y);
-            }
-
             // X-axis date ticks
+            bctx.font = '11px "Avenir Next", "IBM Plex Sans", sans-serif';
             bctx.textAlign = 'center';
             bctx.textBaseline = 'top';
             const maxLabels = Math.max(1, Math.min(numDays, Math.floor(gridW / 68)));
@@ -2305,7 +2721,7 @@
             for (let i = 0; i < numDays; i += step) {
                 const x = marginLeft + (i + 0.5) * pxPerDay;
                 const date = parseLocalDayKey(days[i]);
-                const lbl = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+                const lbl = fmtMonthDay.format(date);
                 const halfW = bctx.measureText(lbl).width / 2;
                 if (x - halfW < lastLabelRight + 8) continue;
                 lastLabelRight = x + halfW;
@@ -2497,7 +2913,7 @@
 
         function computeDayInspection(dayKey) {
             const calKeys = cachedCalendarMap[dayKey] || 0;
-            const model = heatmapState ? heatmapState.model : buildHeatmapDataModel();
+            const model = heatmapState ? heatmapState.model : getHeatmapDataModel();
             const inRow = model.inputByDay[dayKey] || {};
             const vcRow = model.callByDay[dayKey] || {};
 
@@ -2590,29 +3006,44 @@
         function renderActivityCalendar(calendar) {
             const monthContainer = document.getElementById('heatmap-months');
             const scaleNoteEl = document.getElementById('calendarScaleNote');
-            calendarGridEl.innerHTML = '';
-            monthContainer.innerHTML = '';
+
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const todayKey = formatLocalDayKey(today);
 
             const dayCounts = {};
             const positiveCounts = [];
 
             if (Array.isArray(calendar)) {
-                calendar.forEach((point) => {
+                for (let i = 0; i < calendar.length; i++) {
+                    const point = calendar[i];
+                    if (!point || typeof point.time !== 'number') continue;
                     const d = new Date(point.time * 1000);
                     const key = formatLocalDayKey(d);
                     const count = Number(point.count) || 0;
                     dayCounts[key] = count;
                     if (count > 0) positiveCounts.push(count);
-                });
+                }
             }
             cachedCalendarMap = dayCounts;
 
+            const sigParts = [todayKey];
+            const sortedKeys = Object.keys(dayCounts).sort();
+            for (let i = 0; i < sortedKeys.length; i++) {
+                const k = sortedKeys[i];
+                const c = dayCounts[k];
+                if (c > 0) sigParts.push(`${k}:${c}`);
+            }
+            const nextSignature = sigParts.join('|');
+
+            if (nextSignature === lastCalendarSignature && calendarGridEl.children.length === 371) {
+                syncCalendarSelection();
+                return;
+            }
+            lastCalendarSignature = nextSignature;
+
             const p95 = computePercentile(positiveCounts, 0.95);
             scaleNoteEl.textContent = p95 > 0 ? `· p95 ${Math.round(p95).toLocaleString()} keys/day` : '';
-
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            const todayKey = formatLocalDayKey(today);
 
             const oneYearAgo = new Date(today);
             oneYearAgo.setDate(today.getDate() - 364);
@@ -2620,7 +3051,10 @@
             const startDate = new Date(oneYearAgo);
             startDate.setDate(oneYearAgo.getDate() - dayOfWeek);
 
+            const monthsFrag = document.createDocumentFragment();
+            const cellsFrag = document.createDocumentFragment();
             let currentMonth = -1;
+            let hasFocusableCell = false;
             const focusTargetKey = selectedDayKey || todayKey;
 
             for (let i = 0; i < 371; i++) {
@@ -2644,9 +3078,9 @@
                     }
 
                     if (showLabel) {
-                        label.textContent = thursday.toLocaleString(undefined, { month: 'short' });
+                        label.textContent = fmtMonthShort.format(thursday);
                     }
-                    monthContainer.appendChild(label);
+                    monthsFrag.appendChild(label);
                 }
 
                 const dayKey = formatLocalDayKey(current);
@@ -2657,7 +3091,12 @@
                 cell.dataset.count = String(count);
                 cell.dataset.idx = String(i);
                 cell.setAttribute('role', 'gridcell');
-                cell.tabIndex = dayKey === focusTargetKey ? 0 : -1;
+                if (dayKey === focusTargetKey) {
+                    cell.tabIndex = 0;
+                    hasFocusableCell = true;
+                } else {
+                    cell.tabIndex = -1;
+                }
 
                 if (count > 0 && p95 > 0) {
                     const ratio = count / p95;
@@ -2671,17 +3110,15 @@
                     cell.classList.add('is-selected');
                 }
 
-                const humanDate = current.toLocaleDateString(undefined, {
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                    year: 'numeric',
-                });
+                const humanDate = fmtFullDate.format(current);
                 cell.setAttribute('aria-label', `${humanDate}: ${count.toLocaleString()} keystrokes`);
-                calendarGridEl.appendChild(cell);
+                cellsFrag.appendChild(cell);
             }
 
-            if (!calendarGridEl.querySelector('[tabindex="0"]') && calendarGridEl.lastElementChild) {
+            monthContainer.replaceChildren(monthsFrag);
+            calendarGridEl.replaceChildren(cellsFrag);
+
+            if (!hasFocusableCell && calendarGridEl.lastElementChild) {
                 calendarGridEl.lastElementChild.tabIndex = 0;
             }
             const calShell = calendarGridEl.closest('.calendar-shell');
@@ -2773,242 +3210,454 @@
             }
         });
 
-        /* API Fetching & Synchronization */
-        function buildApiUrl(path, extraParams = {}) {
+        /* API Fetching, SWR Range Cache & Idle Prefetch */
+        function buildApiUrlForMachine(path, machine, extraParams = {}) {
             const params = new URLSearchParams();
             Object.keys(extraParams).forEach((k) => {
                 if (extraParams[k] !== undefined && extraParams[k] !== null) {
                     params.set(k, String(extraParams[k]));
                 }
             });
-            params.set('machine', selectedMachine || 'all');
+            params.set('machine', normalizeMachineKey(machine));
             return `${path}?${params.toString()}`;
         }
 
-        async function fetchStats() {
+        function buildApiUrl(path, extraParams = {}) {
+            return buildApiUrlForMachine(path, selectedMachine, extraParams);
+        }
+
+        function renderStatsPayload(data, targetRange, opts = {}) {
+            if (!data) return;
+            lastStatsData = data;
+
+            syncMachineControl(data.machines, data.local_machine, data.selected_machine);
+            updateWindowSummary();
+            if (!opts.skipOverview) {
+                renderOverview();
+            }
+
+            // Keyboard metrics
+            const totalKeys = Number(data.total) || 0;
+            const backspaces = (data.typing && Number(data.typing.backspaces)) || 0;
+            const printable = (data.typing && typeof data.typing.printable_chars === 'number')
+                ? data.typing.printable_chars
+                : Math.max(0, totalKeys - backspaces);
+            const printablePct = totalKeys > 0 ? ` (${Math.round((printable / totalKeys) * 100)}%)` : '';
+
+            document.getElementById('totalKeystrokes').textContent = totalKeys.toLocaleString();
+            document.getElementById('printableSub').textContent =
+                `${printable.toLocaleString()} printable chars${printablePct}`;
+
+            const kpmObj = data.kpm || {};
+            const wallAvg = Number(kpmObj.avg) || 0;
+            const peakKpm = Number(kpmObj.max) || 0;
+            const typingMin = typeof kpmObj.active_minutes === 'number'
+                ? kpmObj.active_minutes
+                : (totalKeys > 0 && wallAvg > 0 ? Math.max(1, Math.round(totalKeys / Math.max(wallAvg, 1))) : 0);
+            const activeAvg = (typeof kpmObj.active_avg === 'number' && kpmObj.active_avg > 0)
+                ? kpmObj.active_avg
+                : wallAvg;
+
+            document.getElementById('activeKpm').textContent = activeAvg.toFixed(1);
+            document.getElementById('kpmSub').textContent =
+                `Peak ${peakKpm.toLocaleString()} KPM · ${typingMin.toLocaleString()}m typing · ${wallAvg.toFixed(1)} wall KPM`;
+
+            document.getElementById('charsPerBackspace').textContent =
+                backspaces > 0 && data.typing
+                    ? Number(data.typing.chars_per_backspace || 0).toFixed(1)
+                    : '—';
+            document.getElementById('backspaceSub').textContent =
+                totalKeys > 0 && backspaces === 0
+                    ? '0 backspaces · clean run'
+                    : `${backspaces.toLocaleString()} ${backspaces === 1 ? 'backspace' : 'backspaces'}`;
+
+            // Mouse metrics
+            const mouseObj = data.mouse || {};
+            const rawDistPx = Number(mouseObj.distance) || 0;
+            const clicksL = Number(mouseObj.clicks_left) || 0;
+            const clicksR = Number(mouseObj.clicks_right) || 0;
+            const clicksSum = clicksL + clicksR;
+            const scrollRaw = Number(mouseObj.scroll) || 0;
+
+            document.getElementById('mouseDist').textContent = formatDistanceFromPx(rawDistPx);
+            document.getElementById('mouseDistSub').textContent = `${Math.round(rawDistPx).toLocaleString()} px @ 96 DPI`;
+
+            document.getElementById('clicksTotal').textContent = clicksSum.toLocaleString();
+            if (clicksSum > 0) {
+                const pctL = Math.round((clicksL / clicksSum) * 100);
+                const pctR = 100 - pctL;
+                document.getElementById('clicksSub').textContent =
+                    `${pctL}% L (${clicksL.toLocaleString()}) / ${pctR}% R (${clicksR.toLocaleString()})`;
+            } else {
+                document.getElementById('clicksSub').textContent = '0% L / 0% R';
+            }
+
+            document.getElementById('scrolls').textContent = Math.round(scrollRaw / 100).toLocaleString();
+            document.getElementById('scrollsSub').textContent = `${scrollRaw.toLocaleString()} scroll units`;
+
+            updateVideoCallBadge(data.video_call);
+
+            // Bucketed Keystroke & Mouse Charts
+            currentBucketSec = resolveBucketSeconds(data);
+            const unitInfo = bucketUnitNoun(currentBucketSec);
+            document.getElementById('historyChartTitle').textContent = `Keystrokes / ${unitInfo.title}`;
+            document.getElementById('historyChartUnit').textContent = unitInfo.badge;
+            document.getElementById('mouseChartTitle').textContent = `Pointer Distance / ${unitInfo.title}`;
+
+            const desiredType = getTimeSeriesChartType(targetRange);
+            if (desiredType !== currentSeriesType) {
+                historyChart.destroy();
+                mouseChart.destroy();
+                currentSeriesType = desiredType;
+                historyChart = createHistoryChart(desiredType);
+                mouseChart = createMouseChart(desiredType);
+            }
+
+            const histSeries = Array.isArray(data.history) ? data.history : [];
+            const histLabels = new Array(histSeries.length);
+            const histValues = new Array(histSeries.length);
+            for (let i = 0; i < histSeries.length; i++) {
+                histLabels[i] = formatHistoryBucketLabel(histSeries[i].time, currentBucketSec, targetRange);
+                histValues[i] = histSeries[i].count;
+            }
+            historyChart.data.labels = histLabels;
+            historyChart.data.datasets[0].data = histValues;
+            historyChart.update();
+
+            const mouseHist = Array.isArray(mouseObj.history) ? mouseObj.history : [];
+            const sameBuckets =
+                mouseHist.length === histSeries.length &&
+                (mouseHist.length === 0 ||
+                    (mouseHist[0].time === histSeries[0].time &&
+                        mouseHist[mouseHist.length - 1].time === histSeries[histSeries.length - 1].time));
+            const mouseLabels = sameBuckets
+                ? histLabels.slice()
+                : mouseHist.map((pt) => formatHistoryBucketLabel(pt.time, currentBucketSec, targetRange));
+            const mouseValues = new Array(mouseHist.length);
+            for (let i = 0; i < mouseHist.length; i++) {
+                mouseValues[i] = pxToMeters(mouseHist[i].count);
+            }
+            mouseChart.data.labels = mouseLabels;
+            mouseChart.data.datasets[0].data = mouseValues;
+            mouseChart.update();
+
+            renderTopKeys(data);
+            if (opts.updateCalendar) {
+                renderActivityCalendar(data.calendar);
+            }
+            if (selectedDayKey) {
+                renderDayInspector();
+            }
+        }
+
+        function renderVideoCallStatsPayload(stats, targetRange, targetMachine = selectedMachine) {
+            if (!stats) return;
+            lastVCStats = stats;
+            lastVCStatsKey = getRangeCacheKey(targetMachine, targetRange);
+            renderOverview();
+
+            const totalMin = Number(stats.total_minutes) || 0;
+            const totalCalls = Number(stats.total_calls) || 0;
+            const camMin = Number(stats.camera_minutes) || 0;
+            const micMin = Number(stats.microphone_minutes) || 0;
+
+            document.getElementById('callMinutes').textContent = formatDuration(totalMin);
+            document.getElementById('callMinutesSub').textContent = `${totalMin.toLocaleString()} min detected`;
+
+            document.getElementById('callCount').textContent = totalCalls.toLocaleString();
+            document.getElementById('callCountSub').textContent = totalCalls > 0
+                ? `Avg ${formatDuration(totalMin / totalCalls)} / call`
+                : 'No completed sessions';
+
+            document.getElementById('camMicTime').textContent = `${formatDuration(camMin)} / ${formatDuration(micMin)}`;
+            if (totalMin > 0) {
+                const camPct = Math.min(100, Math.round((camMin / totalMin) * 100));
+                const micPct = Math.min(100, Math.round((micMin / totalMin) * 100));
+                document.getElementById('camMicSub').textContent = `${camPct}% camera · ${micPct}% mic share`;
+            } else {
+                document.getElementById('camMicSub').textContent = '0% camera share';
+            }
+
+            const apps = Array.isArray(stats.app_breakdown) ? stats.app_breakdown : [];
+            callAppsChart.data.labels = apps.map((item) => item.app);
+            callAppsChart.data.datasets[0].data = apps.map((item) => item.minutes);
+            callAppsChart.update();
+
+            const hasBuckets = Array.isArray(stats.bucket_minutes) && stats.bucket_minutes.length > 0;
+            const timelinePoints = hasBuckets
+                ? stats.bucket_minutes
+                : (Array.isArray(stats.daily_minutes) ? stats.daily_minutes : []);
+
+            if (typeof stats.bucket_seconds === 'number' && stats.bucket_seconds > 0) {
+                currentCallBucketSec = stats.bucket_seconds;
+            } else {
+                currentCallBucketSec = targetRange === '1h' ? 60 : (targetRange === '24h' ? 3600 : 86400);
+            }
+
+            const timelineTitleEl = document.getElementById('callTimelineTitle');
+            const timelineUnitEl = document.getElementById('callTimelineUnit');
+            if (targetRange === '1h' || currentCallBucketSec === 60) {
+                timelineTitleEl.textContent = 'Call Minutes / Minute';
+                timelineUnitEl.textContent = '60s buckets';
+            } else if (targetRange === '24h' || currentCallBucketSec === 3600) {
+                timelineTitleEl.textContent = 'Hourly Call Minutes';
+                timelineUnitEl.textContent = 'Hourly buckets';
+            } else {
+                timelineTitleEl.textContent = 'Daily Call Minutes';
+                timelineUnitEl.textContent = 'Daily buckets';
+            }
+
+            const tlLabels = new Array(timelinePoints.length);
+            const tlValues = new Array(timelinePoints.length);
+            const useTimeFmt = currentCallBucketSec <= 3600;
+            for (let i = 0; i < timelinePoints.length; i++) {
+                const ms = timelinePoints[i].time * 1000;
+                tlLabels[i] = useTimeFmt ? fmtTimeShort.format(ms) : fmtMonthDay.format(ms);
+                tlValues[i] = timelinePoints[i].count;
+            }
+            callDailyChart.data.labels = tlLabels;
+            callDailyChart.data.datasets[0].data = tlValues;
+            callDailyChart.update();
+        }
+
+        function cancelScheduledPrefetch() {
+            if (prefetchTimerId !== null) {
+                clearTimeout(prefetchTimerId);
+                prefetchTimerId = null;
+            }
+            if (prefetchIdleId !== null && typeof window.cancelIdleCallback === 'function') {
+                window.cancelIdleCallback(prefetchIdleId);
+                prefetchIdleId = null;
+            }
+        }
+
+        function pauseAndAbortPrefetch() {
+            prefetchGeneration += 1;
+            cancelScheduledPrefetch();
+            if (prefetchAbortController) {
+                prefetchAbortController.abort();
+                prefetchAbortController = null;
+            }
+        }
+
+        function isForegroundBusy() {
+            return Boolean(foregroundStatsInFlight || foregroundVCInFlight || foregroundHeatmapInFlight);
+        }
+
+        function scheduleIdlePrefetch(delayMs = 260) {
+            if (!initialStatsSettled || !initialVCSettled || !initialHeatmapsSettled) return;
+            if (window.__busygraphDisablePrefetch || document.visibilityState === 'hidden') return;
+
+            cancelScheduledPrefetch();
+            const gen = prefetchGeneration;
+            const targetMachine = normalizeMachineKey(selectedMachine);
+
+            prefetchTimerId = setTimeout(() => {
+                prefetchTimerId = null;
+                if (gen !== prefetchGeneration || document.visibilityState === 'hidden') return;
+                if (isForegroundBusy()) {
+                    scheduleIdlePrefetch(400);
+                    return;
+                }
+                const runIdleStep = () => {
+                    prefetchIdleId = null;
+                    if (gen !== prefetchGeneration || document.visibilityState === 'hidden') return;
+                    if (isForegroundBusy()) {
+                        scheduleIdlePrefetch(400);
+                        return;
+                    }
+                    runNextPrefetchRange(targetMachine, gen);
+                };
+                if (typeof window.requestIdleCallback === 'function') {
+                    prefetchIdleId = window.requestIdleCallback(runIdleStep, { timeout: 1200 });
+                } else {
+                    prefetchTimerId = setTimeout(runIdleStep, 120);
+                }
+            }, delayMs);
+        }
+
+        async function runNextPrefetchRange(machine, gen) {
+            if (gen !== prefetchGeneration || normalizeMachineKey(selectedMachine) !== machine) return;
+            if (window.__busygraphDisablePrefetch || document.visibilityState === 'hidden') return;
+
+            const candidates = PREFETCH_RANGES.concat(['24h']);
+            let nextRange = null;
+            for (let i = 0; i < candidates.length; i++) {
+                const candidate = candidates[i];
+                if (candidate === currentRange && normalizeMachineKey(selectedMachine) === machine) continue;
+                const entry = rangeCache.get(getRangeCacheKey(machine, candidate));
+                if (!entry || !entry.stats || !entry.vcStats) {
+                    nextRange = candidate;
+                    break;
+                }
+            }
+            if (!nextRange) return;
+
+            const controller = new AbortController();
+            prefetchAbortController = controller;
+            const existing = rangeCache.get(getRangeCacheKey(machine, nextRange)) || { stats: null, vcStats: null };
+
+            try {
+                if (!existing.stats) {
+                    const statsRes = await fetch(
+                        buildApiUrlForMachine('/api/stats', machine, { range: nextRange, include_calendar: 0 }),
+                        { signal: controller.signal }
+                    );
+                    if (!statsRes.ok) return;
+                    const statsJson = await statsRes.json();
+                    if (controller.signal.aborted || gen !== prefetchGeneration) return;
+                    upsertRangeCache(machine, nextRange, { stats: statsJson });
+                }
+
+                if (!existing.vcStats) {
+                    const vcRes = await fetch(
+                        buildApiUrlForMachine('/api/videocall/stats', machine, { range: nextRange }),
+                        { signal: controller.signal }
+                    );
+                    if (!vcRes.ok) return;
+                    const vcJson = await vcRes.json();
+                    if (controller.signal.aborted || gen !== prefetchGeneration) return;
+                    upsertRangeCache(machine, nextRange, { vcStats: vcJson });
+                }
+            } catch (_err) {
+                return;
+            } finally {
+                if (prefetchAbortController === controller) {
+                    prefetchAbortController = null;
+                }
+            }
+
+            if (gen === prefetchGeneration && normalizeMachineKey(selectedMachine) === machine) {
+                scheduleIdlePrefetch(180);
+            }
+        }
+
+        async function fetchStats(opts = {}) {
+            const background = Boolean(opts.background);
+            const requestedMachine = normalizeMachineKey(selectedMachine);
+            const requestedRange = currentRange;
+            const hasCalendarForHost = machineCalendarState.has(requestedMachine);
+            const requestedIncludeCalendar = opts.includeCalendar !== undefined
+                ? Boolean(opts.includeCalendar)
+                : !hasCalendarForHost;
+
             if (statsAbortController) {
                 statsAbortController.abort();
             }
             const controller = new AbortController();
             statsAbortController = controller;
+            foregroundStatsInFlight = !background;
             const reqGen = requestGeneration;
-            const requestedRange = currentRange;
+
+            let loaderToken = 0;
+            if (!background) {
+                loaderToken = statsLoader.begin({ isSwitch: Boolean(opts.isSwitch) });
+            }
+
+            const queryParams = { range: requestedRange };
+            if (!requestedIncludeCalendar) {
+                queryParams.include_calendar = 0;
+            }
 
             try {
-                const response = await fetch(buildApiUrl('/api/stats', { range: requestedRange }), {
+                const response = await fetch(buildApiUrlForMachine('/api/stats', requestedMachine, queryParams), {
                     signal: controller.signal,
                 });
                 if (response.ok === false) {
                     throw new Error(`HTTP ${response.status}`);
                 }
                 const data = await response.json();
-                if (controller.signal.aborted || reqGen !== requestGeneration || requestedRange !== currentRange) {
+                if (controller.signal.aborted) {
                     return;
                 }
 
-                lastStatsData = data;
+                const resolvedMachine = data && data.selected_machine
+                    ? normalizeMachineKey(data.selected_machine)
+                    : requestedMachine;
+                upsertRangeCache(resolvedMachine, requestedRange, { stats: data });
+
+                const hasCalendarPayload =
+                    requestedIncludeCalendar ||
+                    (Array.isArray(data.calendar) && data.calendar.length > 0);
+                if (hasCalendarPayload) {
+                    machineCalendarState.set(resolvedMachine, {
+                        calendar: Array.isArray(data.calendar) ? data.calendar : [],
+                        fetchedAt: Date.now(),
+                    });
+                    if (requestedIncludeCalendar) {
+                        calendarRefreshDue = false;
+                    }
+                }
+
+                if (reqGen !== requestGeneration || requestedRange !== currentRange) {
+                    return;
+                }
+
                 setPollLive();
-
-                syncMachineControl(data.machines, data.local_machine, data.selected_machine);
-                updateWindowSummary();
-                renderOverview();
-
-                // Keyboard metrics
-                const totalKeys = Number(data.total) || 0;
-                const backspaces = (data.typing && Number(data.typing.backspaces)) || 0;
-                const printable = (data.typing && typeof data.typing.printable_chars === 'number')
-                    ? data.typing.printable_chars
-                    : Math.max(0, totalKeys - backspaces);
-                const printablePct = totalKeys > 0 ? ` (${Math.round((printable / totalKeys) * 100)}%)` : '';
-
-                document.getElementById('totalKeystrokes').textContent = totalKeys.toLocaleString();
-                document.getElementById('printableSub').textContent =
-                    `${printable.toLocaleString()} printable chars${printablePct}`;
-
-                const kpmObj = data.kpm || {};
-                const wallAvg = Number(kpmObj.avg) || 0;
-                const peakKpm = Number(kpmObj.max) || 0;
-                const typingMin = typeof kpmObj.active_minutes === 'number'
-                    ? kpmObj.active_minutes
-                    : (totalKeys > 0 && wallAvg > 0 ? Math.max(1, Math.round(totalKeys / Math.max(wallAvg, 1))) : 0);
-                const activeAvg = (typeof kpmObj.active_avg === 'number' && kpmObj.active_avg > 0)
-                    ? kpmObj.active_avg
-                    : wallAvg;
-
-                document.getElementById('activeKpm').textContent = activeAvg.toFixed(1);
-                document.getElementById('kpmSub').textContent =
-                    `Peak ${peakKpm.toLocaleString()} KPM · ${typingMin.toLocaleString()}m typing · ${wallAvg.toFixed(1)} wall KPM`;
-
-                document.getElementById('charsPerBackspace').textContent =
-                    backspaces > 0 && data.typing
-                        ? Number(data.typing.chars_per_backspace || 0).toFixed(1)
-                        : '—';
-                document.getElementById('backspaceSub').textContent =
-                    totalKeys > 0 && backspaces === 0
-                        ? '0 backspaces · clean run'
-                        : `${backspaces.toLocaleString()} ${backspaces === 1 ? 'backspace' : 'backspaces'}`;
-
-                // Mouse metrics
-                const mouseObj = data.mouse || {};
-                const rawDistPx = Number(mouseObj.distance) || 0;
-                const clicksL = Number(mouseObj.clicks_left) || 0;
-                const clicksR = Number(mouseObj.clicks_right) || 0;
-                const clicksSum = clicksL + clicksR;
-                const scrollRaw = Number(mouseObj.scroll) || 0;
-
-                document.getElementById('mouseDist').textContent = formatDistanceFromPx(rawDistPx);
-                document.getElementById('mouseDistSub').textContent = `${Math.round(rawDistPx).toLocaleString()} px @ 96 DPI`;
-
-                document.getElementById('clicksTotal').textContent = clicksSum.toLocaleString();
-                if (clicksSum > 0) {
-                    const pctL = Math.round((clicksL / clicksSum) * 100);
-                    const pctR = 100 - pctL;
-                    document.getElementById('clicksSub').textContent =
-                        `${pctL}% L (${clicksL.toLocaleString()}) / ${pctR}% R (${clicksR.toLocaleString()})`;
-                } else {
-                    document.getElementById('clicksSub').textContent = '0% L / 0% R';
-                }
-
-                document.getElementById('scrolls').textContent = Math.round(scrollRaw / 100).toLocaleString();
-                document.getElementById('scrollsSub').textContent = `${scrollRaw.toLocaleString()} scroll units`;
-
-                updateVideoCallBadge(data.video_call);
-
-                // Bucketed Keystroke & Mouse Charts
-                currentBucketSec = resolveBucketSeconds(data);
-                const unitInfo = bucketUnitNoun(currentBucketSec);
-                document.getElementById('historyChartTitle').textContent = `Keystrokes / ${unitInfo.title}`;
-                document.getElementById('historyChartUnit').textContent = unitInfo.badge;
-                document.getElementById('mouseChartTitle').textContent = `Pointer Distance / ${unitInfo.title}`;
-
-                const desiredType = getTimeSeriesChartType(requestedRange);
-                if (desiredType !== currentSeriesType) {
-                    historyChart.destroy();
-                    mouseChart.destroy();
-                    currentSeriesType = desiredType;
-                    historyChart = createHistoryChart(desiredType);
-                    mouseChart = createMouseChart(desiredType);
-                }
-
-                const histSeries = Array.isArray(data.history) ? data.history : [];
-                const histLabels = histSeries.map((pt) => formatHistoryBucketLabel(pt.time, currentBucketSec));
-                historyChart.data.labels = histLabels;
-                historyChart.data.datasets[0].data = histSeries.map((pt) => pt.count);
-                historyChart.update();
-
-                const mouseHist = Array.isArray(mouseObj.history) ? mouseObj.history : [];
-                mouseChart.data.labels = mouseHist.map((pt) => formatHistoryBucketLabel(pt.time, currentBucketSec));
-                mouseChart.data.datasets[0].data = mouseHist.map((pt) => pxToMeters(pt.count));
-                mouseChart.update();
-
-                renderTopKeys(data);
-                renderActivityCalendar(data.calendar);
-                if (selectedDayKey) {
-                    renderDayInspector();
-                }
+                renderStatsPayload(data, requestedRange, { updateCalendar: hasCalendarPayload });
             } catch (error) {
                 if (error && error.name === 'AbortError') {
                     return;
                 }
                 console.error('Error fetching stats:', error);
                 setPollOffline();
+            } finally {
+                if (statsAbortController === controller) {
+                    statsAbortController = null;
+                    foregroundStatsInFlight = false;
+                }
+                if (!background && !controller.signal.aborted) {
+                    statsLoader.end(loaderToken);
+                }
+                if (!initialStatsSettled && !controller.signal.aborted) {
+                    initialStatsSettled = true;
+                }
+                if (!controller.signal.aborted && !isForegroundBusy()) {
+                    scheduleIdlePrefetch(background ? 320 : 260);
+                }
             }
         }
 
-        async function fetchVideoCallStats(showSpinners = false) {
+        async function fetchVideoCallStats(opts = {}) {
+            const normalizedOpts = typeof opts === 'boolean'
+                ? { background: !opts, isSwitch: opts }
+                : (opts || {});
+            const background = Boolean(normalizedOpts.background);
+            const requestedMachine = normalizeMachineKey(selectedMachine);
+            const requestedRange = currentRange;
+
             if (vcStatsAbortController) {
                 vcStatsAbortController.abort();
             }
             const controller = new AbortController();
             vcStatsAbortController = controller;
+            foregroundVCInFlight = !background;
             const reqGen = requestGeneration;
-            const requestedRange = currentRange;
 
-            const appsSpinner = document.getElementById('callAppsSpinner');
-            const dailySpinner = document.getElementById('callDailySpinner');
+            let loaderToken = 0;
+            if (!background) {
+                loaderToken = vcLoader.begin({ isSwitch: Boolean(normalizedOpts.isSwitch) });
+            }
 
             try {
-                if (showSpinners) {
-                    appsSpinner.classList.remove('is-hidden');
-                    dailySpinner.classList.remove('is-hidden');
-                }
-
-                const response = await fetch(buildApiUrl('/api/videocall/stats', { range: requestedRange }), {
+                const response = await fetch(buildApiUrlForMachine('/api/videocall/stats', requestedMachine, { range: requestedRange }), {
                     signal: controller.signal,
                 });
                 if (response.ok === false) {
                     throw new Error(`HTTP ${response.status}`);
                 }
                 const stats = await response.json();
-                if (controller.signal.aborted || reqGen !== requestGeneration || requestedRange !== currentRange) {
+                if (controller.signal.aborted) {
                     return;
                 }
 
-                lastVCStats = stats;
-                renderOverview();
+                upsertRangeCache(requestedMachine, requestedRange, { vcStats: stats });
 
-                const totalMin = Number(stats.total_minutes) || 0;
-                const totalCalls = Number(stats.total_calls) || 0;
-                const camMin = Number(stats.camera_minutes) || 0;
-                const micMin = Number(stats.microphone_minutes) || 0;
-
-                document.getElementById('callMinutes').textContent = formatDuration(totalMin);
-                document.getElementById('callMinutesSub').textContent = `${totalMin.toLocaleString()} min detected`;
-
-                document.getElementById('callCount').textContent = totalCalls.toLocaleString();
-                document.getElementById('callCountSub').textContent = totalCalls > 0
-                    ? `Avg ${formatDuration(totalMin / totalCalls)} / call`
-                    : 'No completed sessions';
-
-                document.getElementById('camMicTime').textContent = `${formatDuration(camMin)} / ${formatDuration(micMin)}`;
-                if (totalMin > 0) {
-                    const camPct = Math.min(100, Math.round((camMin / totalMin) * 100));
-                    const micPct = Math.min(100, Math.round((micMin / totalMin) * 100));
-                    document.getElementById('camMicSub').textContent = `${camPct}% camera · ${micPct}% mic share`;
-                } else {
-                    document.getElementById('camMicSub').textContent = '0% camera share';
+                if (reqGen !== requestGeneration || requestedRange !== currentRange || normalizeMachineKey(selectedMachine) !== requestedMachine) {
+                    return;
                 }
 
-                // App breakdown chart (no fake 'No data': [0])
-                const apps = Array.isArray(stats.app_breakdown) ? stats.app_breakdown : [];
-                callAppsChart.data.labels = apps.map((item) => item.app);
-                callAppsChart.data.datasets[0].data = apps.map((item) => item.minutes);
-                callAppsChart.update();
-
-                // Call Timeline using bucket_minutes (falling back to daily_minutes)
-                const hasBuckets = Array.isArray(stats.bucket_minutes) && stats.bucket_minutes.length > 0;
-                const timelinePoints = hasBuckets
-                    ? stats.bucket_minutes
-                    : (Array.isArray(stats.daily_minutes) ? stats.daily_minutes : []);
-
-                if (typeof stats.bucket_seconds === 'number' && stats.bucket_seconds > 0) {
-                    currentCallBucketSec = stats.bucket_seconds;
-                } else {
-                    currentCallBucketSec = requestedRange === '1h' ? 60 : (requestedRange === '24h' ? 3600 : 86400);
-                }
-
-                const timelineTitleEl = document.getElementById('callTimelineTitle');
-                const timelineUnitEl = document.getElementById('callTimelineUnit');
-                if (requestedRange === '1h' || currentCallBucketSec === 60) {
-                    timelineTitleEl.textContent = 'Call Minutes / Minute';
-                    timelineUnitEl.textContent = '60s buckets';
-                } else if (requestedRange === '24h' || currentCallBucketSec === 3600) {
-                    timelineTitleEl.textContent = 'Hourly Call Minutes';
-                    timelineUnitEl.textContent = 'Hourly buckets';
-                } else {
-                    timelineTitleEl.textContent = 'Daily Call Minutes';
-                    timelineUnitEl.textContent = 'Daily buckets';
-                }
-
-                callDailyChart.data.labels = timelinePoints.map((item) => {
-                    const d = new Date(item.time * 1000);
-                    if (currentCallBucketSec <= 3600) {
-                        return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-                    }
-                    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-                });
-                callDailyChart.data.datasets[0].data = timelinePoints.map((item) => item.count);
-                callDailyChart.update();
+                renderVideoCallStatsPayload(stats, requestedRange, requestedMachine);
             } catch (error) {
                 if (error && error.name === 'AbortError') {
                     return;
@@ -3017,45 +3666,92 @@
                 setPollOffline();
             } finally {
                 if (vcStatsAbortController === controller) {
-                    appsSpinner.classList.add('is-hidden');
-                    dailySpinner.classList.add('is-hidden');
+                    vcStatsAbortController = null;
+                    foregroundVCInFlight = false;
+                }
+                if (!background && !controller.signal.aborted) {
+                    vcLoader.end(loaderToken);
+                }
+                if (!initialVCSettled && !controller.signal.aborted) {
+                    initialVCSettled = true;
+                }
+                if (!controller.signal.aborted && !isForegroundBusy()) {
+                    scheduleIdlePrefetch(background ? 320 : 260);
                 }
             }
         }
 
-        async function refreshHeatmaps() {
+        async function refreshHeatmaps(opts = {}) {
+            const background = Boolean(opts.background);
+            const requestedMachine = normalizeMachineKey(selectedMachine);
+
             if (heatmapAbortController) {
                 heatmapAbortController.abort();
             }
             const controller = new AbortController();
             heatmapAbortController = controller;
+            foregroundHeatmapInFlight = !background;
             const reqGen = requestGeneration;
 
-            const [activityResult, callResult] = await Promise.allSettled([
-                fetch(buildApiUrl('/api/heatmap'), { signal: controller.signal }).then((r) => {
-                    if (r.ok === false) throw new Error(`HTTP ${r.status}`);
-                    return r.json();
-                }),
-                fetch(buildApiUrl('/api/videocall/heatmap'), { signal: controller.signal }).then((r) => {
-                    if (r.ok === false) throw new Error(`HTTP ${r.status}`);
-                    return r.json();
-                }),
-            ]);
-
-            if (controller.signal.aborted || reqGen !== requestGeneration) {
-                return;
+            let loaderToken = 0;
+            if (!background) {
+                loaderToken = heatmapLoader.begin({ isSwitch: Boolean(opts.isSwitch) });
             }
 
-            if (activityResult.status === 'fulfilled') {
-                cachedHeatmapPoints = Array.isArray(activityResult.value) ? activityResult.value : [];
-            }
-            if (callResult.status === 'fulfilled') {
-                cachedCallHeatmapPoints = Array.isArray(callResult.value) ? callResult.value : [];
-            }
+            try {
+                const [activityResult, callResult] = await Promise.allSettled([
+                    fetch(buildApiUrlForMachine('/api/heatmap', requestedMachine), { signal: controller.signal }).then((r) => {
+                        if (r.ok === false) throw new Error(`HTTP ${r.status}`);
+                        return r.json();
+                    }),
+                    fetch(buildApiUrlForMachine('/api/videocall/heatmap', requestedMachine), { signal: controller.signal }).then((r) => {
+                        if (r.ok === false) throw new Error(`HTTP ${r.status}`);
+                        return r.json();
+                    }),
+                ]);
 
-            renderUnifiedHeatmap();
-            if (selectedDayKey) {
-                renderDayInspector();
+                if (controller.signal.aborted) {
+                    return;
+                }
+
+                const nextActivity = activityResult.status === 'fulfilled' && Array.isArray(activityResult.value)
+                    ? activityResult.value
+                    : (reqGen === requestGeneration ? cachedHeatmapPoints : []);
+                const nextCalls = callResult.status === 'fulfilled' && Array.isArray(callResult.value)
+                    ? callResult.value
+                    : (reqGen === requestGeneration ? cachedCallHeatmapPoints : []);
+
+                if (activityResult.status === 'fulfilled' || callResult.status === 'fulfilled') {
+                    machineHeatmapCache.set(requestedMachine, {
+                        activity: nextActivity,
+                        calls: nextCalls,
+                        fetchedAt: Date.now(),
+                    });
+                }
+
+                if (reqGen !== requestGeneration || normalizeMachineKey(selectedMachine) !== requestedMachine) {
+                    return;
+                }
+
+                setHeatmapPoints(nextActivity, nextCalls);
+                renderUnifiedHeatmap();
+                if (selectedDayKey) {
+                    renderDayInspector();
+                }
+            } finally {
+                if (heatmapAbortController === controller) {
+                    heatmapAbortController = null;
+                    foregroundHeatmapInFlight = false;
+                }
+                if (!background && !controller.signal.aborted) {
+                    heatmapLoader.end(loaderToken);
+                }
+                if (!initialHeatmapsSettled && !controller.signal.aborted) {
+                    initialHeatmapsSettled = true;
+                }
+                if (!controller.signal.aborted && !isForegroundBusy()) {
+                    scheduleIdlePrefetch(background ? 320 : 260);
+                }
             }
         }
 
@@ -3075,16 +3771,54 @@
 
         function setRange(range) {
             if (!RANGE_META[range] || range === currentRange) return;
+            pauseAndAbortPrefetch();
             currentRange = range;
             requestGeneration += 1;
             if (statsAbortController) statsAbortController.abort();
             if (vcStatsAbortController) vcStatsAbortController.abort();
             syncRangeButtons();
-            updateWindowSummary();
             renderUnifiedHeatmap();
-            fetchStats();
-            fetchVideoCallStats(true);
+
+            const machineKey = normalizeMachineKey(selectedMachine);
+            const cacheKey = getRangeCacheKey(machineKey, currentRange);
+            const cachedRange = rangeCache.get(cacheKey);
+            const hasCachedStats = Boolean(cachedRange && cachedRange.stats);
+            const hasCachedVC = Boolean(cachedRange && cachedRange.vcStats);
+            const needCalendar = !machineCalendarState.has(machineKey);
+
+            if (hasCachedStats && hasCachedVC) {
+                statsLoader.cancelImmediate();
+                vcLoader.cancelImmediate();
+                lastStatsData = cachedRange.stats;
+                lastVCStats = cachedRange.vcStats;
+                lastVCStatsKey = cacheKey;
+                renderStatsPayload(cachedRange.stats, currentRange, { updateCalendar: false, skipOverview: true });
+                renderVideoCallStatsPayload(cachedRange.vcStats, currentRange, machineKey);
+                fetchStats({ background: true, includeCalendar: needCalendar });
+                fetchVideoCallStats({ background: true });
+                return;
+            }
+
+            if (hasCachedStats) {
+                statsLoader.cancelImmediate();
+                renderStatsPayload(cachedRange.stats, currentRange, { updateCalendar: false });
+            } else {
+                updatePendingWindowSummary();
+            }
+
+            if (hasCachedVC) {
+                vcLoader.cancelImmediate();
+                renderVideoCallStatsPayload(cachedRange.vcStats, currentRange, machineKey);
+            }
+
+            fetchStats({ background: hasCachedStats, isSwitch: !hasCachedStats, includeCalendar: needCalendar });
+            fetchVideoCallStats({ background: hasCachedVC, isSwitch: !hasCachedVC });
         }
+
+        if (rangeControlEl) {
+            rangeControlEl.addEventListener('pointerdown', () => pauseAndAbortPrefetch(), { passive: true });
+        }
+        machineControlEl.addEventListener('pointerdown', () => pauseAndAbortPrefetch(), { passive: true });
 
         rangeButtons.forEach((button) => {
             button.addEventListener('click', () => setRange(button.dataset.range));
@@ -3151,9 +3885,20 @@
 
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
-                fetchStats();
-                fetchVideoCallStats();
-                refreshHeatmaps();
+                const machineKey = normalizeMachineKey(selectedMachine);
+                const needCal = calendarRefreshDue || !machineCalendarState.has(machineKey);
+                if (!foregroundStatsInFlight) {
+                    fetchStats({ background: true, includeCalendar: needCal });
+                }
+                if (!foregroundVCInFlight) {
+                    fetchVideoCallStats({ background: true });
+                }
+                if (!foregroundHeatmapInFlight) {
+                    refreshHeatmaps({ background: true });
+                }
+                scheduleIdlePrefetch(400);
+            } else {
+                pauseAndAbortPrefetch();
             }
         });
 
@@ -3162,20 +3907,29 @@
         syncRangeButtons();
         updateWindowSummary();
         renderUnifiedHeatmap();
-        fetchStats();
-        fetchVideoCallStats(true);
-        refreshHeatmaps();
+        fetchStats({ background: false, isSwitch: false, includeCalendar: true });
+        fetchVideoCallStats({ background: false, isSwitch: false });
+        refreshHeatmaps({ background: false, isSwitch: false });
 
         setInterval(() => {
             if (document.visibilityState === 'hidden') return;
-            fetchStats();
-            fetchVideoCallStats();
-        }, 5000);
-
-        setInterval(() => {
-            if (document.visibilityState === 'hidden') return;
-            refreshHeatmaps();
+            calendarRefreshDue = true;
+            if (!foregroundHeatmapInFlight) {
+                refreshHeatmaps({ background: true });
+            }
         }, 30000);
+
+        setInterval(() => {
+            if (document.visibilityState === 'hidden') return;
+            const machineKey = normalizeMachineKey(selectedMachine);
+            const needCal = calendarRefreshDue || !machineCalendarState.has(machineKey);
+            if (!foregroundStatsInFlight) {
+                fetchStats({ background: true, includeCalendar: needCal });
+            }
+            if (!foregroundVCInFlight) {
+                fetchVideoCallStats({ background: true });
+            }
+        }, 5000);
     </script>
 </body>
 
