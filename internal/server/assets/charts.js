@@ -1,12 +1,13 @@
 /*!
  * BusyGraph Charts - Zero-dependency Canvas 2D chart renderer.
  * Supports line, vertical bar, and horizontal bar charts with HiDPI scaling,
- * ResizeObserver responsiveness, automatic label thinning, and hover tooltips.
+ * ResizeObserver responsiveness, automatic label thinning, empty-state plots,
+ * unit-aware ticks/tooltips, pointer hover, and keyboard inspection.
  */
 (function (root) {
     'use strict';
 
-    const DEFAULT_FONT_FAMILY = '"Avenir Next", "Segoe UI Variable", "SF Pro Text", "Segoe UI", sans-serif';
+    const DEFAULT_FONT_FAMILY = '"Avenir Next", "IBM Plex Sans", "Adwaita Sans", "Segoe UI Variable", "SF Pro Text", "Segoe UI", "DejaVu Sans", "Noto Sans Symbols 2", sans-serif';
 
     function clamp(val, min, max) {
         return Math.max(min, Math.min(max, val));
@@ -187,6 +188,31 @@
         return lo > 0 ? raw.slice(0, lo) + ellipsis : ellipsis;
     }
 
+    function wrapTextLines(ctx, text, maxWidth) {
+        const raw = String(text ?? '').trim();
+        if (!raw) return [];
+        if (maxWidth <= 0 || ctx.measureText(raw).width <= maxWidth) {
+            return [raw];
+        }
+        const words = raw.split(/\s+/);
+        const lines = [];
+        let current = '';
+        for (let i = 0; i < words.length; i++) {
+            const candidate = current ? `${current} ${words[i]}` : words[i];
+            if (ctx.measureText(candidate).width <= maxWidth || !current) {
+                current = candidate;
+            } else {
+                lines.push(current);
+                current = words[i];
+            }
+        }
+        if (current) lines.push(current);
+        if (lines.length > 2) {
+            return [lines[0], truncateTextToWidth(ctx, lines.slice(1).join(' '), maxWidth)];
+        }
+        return lines;
+    }
+
     class Chart {
         constructor(target, config) {
             const isCtx = target && typeof target.fillRect === 'function' && target.canvas;
@@ -227,10 +253,14 @@
 
             this._boundMouseMove = (ev) => this._handlePointerMove(ev);
             this._boundMouseLeave = () => this._handlePointerLeave();
+            this._boundKeyDown = (ev) => this._handleKeyDown(ev);
+            this._boundBlur = () => this._handlePointerLeave();
 
             if (typeof this.canvas.addEventListener === 'function') {
                 this.canvas.addEventListener('mousemove', this._boundMouseMove);
                 this.canvas.addEventListener('mouseleave', this._boundMouseLeave);
+                this.canvas.addEventListener('keydown', this._boundKeyDown);
+                this.canvas.addEventListener('blur', this._boundBlur);
             }
 
             if (this.options.responsive !== false) {
@@ -282,6 +312,8 @@
             if (typeof this.canvas.removeEventListener === 'function') {
                 this.canvas.removeEventListener('mousemove', this._boundMouseMove);
                 this.canvas.removeEventListener('mouseleave', this._boundMouseLeave);
+                this.canvas.removeEventListener('keydown', this._boundKeyDown);
+                this.canvas.removeEventListener('blur', this._boundBlur);
             }
             if (this.canvas.__busygraphChart === this) {
                 delete this.canvas.__busygraphChart;
@@ -333,10 +365,14 @@
             const yTicks = yScale.ticks || {};
             const xFontSize = (xTicks.font && xTicks.font.size) || 11;
             const yFontSize = (yTicks.font && yTicks.font.size) || 11;
+            const plugins = (this.options && this.options.plugins) || {};
+            const rawEmptyText = typeof plugins.emptyText === 'string' ? plugins.emptyText.trim() : '';
 
             return {
                 xTickColor: xTicks.color || '#55657a',
                 yTickColor: yTicks.color || '#55657a',
+                xTickCallback: typeof xTicks.callback === 'function' ? xTicks.callback : null,
+                yTickCallback: typeof yTicks.callback === 'function' ? yTicks.callback : null,
                 xGridColor: (xScale.grid && xScale.grid.color) || 'rgba(93, 108, 130, 0.18)',
                 yGridColor: (yScale.grid && yScale.grid.color) || 'rgba(93, 108, 130, 0.18)',
                 xBorderColor: (xScale.border && xScale.border.color) || (xScale.grid && xScale.grid.color) || 'rgba(93, 108, 130, 0.18)',
@@ -345,7 +381,8 @@
                 yMaxTicksLimit: yTicks.maxTicksLimit || 0,
                 xFontSize: xFontSize,
                 yFontSize: yFontSize,
-                tooltip: (this.options && this.options.plugins && this.options.plugins.tooltip) || {},
+                emptyText: rawEmptyText,
+                tooltip: plugins.tooltip || {},
             };
         }
 
@@ -370,8 +407,14 @@
             }
 
             const chartType = (this.config && this.config.type) || 'line';
-            const isHorizontal = chartType === 'bar' && this.options && this.options.indexAxis === 'y';
+            const isHorizontal = chartType === 'bar' && Boolean(this.options && this.options.indexAxis === 'y');
             const style = this._resolveStyle();
+
+            if (style.emptyText && (count === 0 || values.every((v) => v <= 0))) {
+                this._hoverIndex = -1;
+                this._renderEmptyState(ctx, cssW, cssH, chartType, isHorizontal, style);
+                return;
+            }
 
             if (isHorizontal) {
                 this._renderHorizontalBar(ctx, cssW, cssH, labels, values, dataset, style);
@@ -382,7 +425,74 @@
             }
         }
 
-        _selectCategoryIndices(ctx, labels, plotW, fontSize, maxTicksLimit, xPositions) {
+        _renderEmptyState(ctx, cssW, cssH, chartType, isHorizontal, style) {
+            const plotLeft = 8;
+            const plotTop = 6;
+            const plotW = Math.max(20, cssW - 16);
+            const plotH = Math.max(20, cssH - 12);
+            const frame = {
+                plotLeft,
+                plotTop,
+                plotRight: plotLeft + plotW,
+                plotBottom: plotTop + plotH,
+                plotW,
+                plotH,
+            };
+
+            ctx.save();
+            ctx.strokeStyle = style.yGridColor;
+            ctx.lineWidth = 1;
+            if (typeof ctx.setLineDash === 'function') {
+                ctx.setLineDash([4, 4]);
+            }
+            drawRoundedRect(
+                ctx,
+                Math.round(plotLeft) + 0.5,
+                Math.round(plotTop) + 0.5,
+                Math.max(1, Math.round(plotW) - 1),
+                Math.max(1, Math.round(plotH) - 1),
+                6,
+                6,
+                6,
+                6
+            );
+            ctx.stroke();
+            if (typeof ctx.setLineDash === 'function') {
+                ctx.setLineDash([]);
+            }
+
+            ctx.font = `500 12px ${DEFAULT_FONT_FAMILY}`;
+            ctx.fillStyle = style.yTickColor;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            const lines = wrapTextLines(ctx, style.emptyText, Math.max(40, plotW - 28));
+            const lineHeight = 17;
+            const startY = plotTop + plotH / 2 - ((lines.length - 1) * lineHeight) / 2;
+            for (let i = 0; i < lines.length; i++) {
+                ctx.fillText(lines[i], plotLeft + plotW / 2, startY + i * lineHeight);
+            }
+            ctx.restore();
+
+            this._lastLayout = {
+                type: chartType,
+                isHorizontal,
+                isEmpty: true,
+                frame,
+                points: [],
+                bars: [],
+            };
+        }
+
+        _formatCategoryX(labels, idx, style) {
+            const raw = labels[idx];
+            if (style.xTickCallback) {
+                return String(style.xTickCallback(raw, idx, labels) ?? '');
+            }
+            return String(raw ?? '');
+        }
+
+        _selectCategoryIndices(ctx, labels, plotW, fontSize, maxTicksLimit, xPositions, style) {
             const n = labels.length;
             if (n === 0) return [];
 
@@ -390,10 +500,10 @@
             let maxLabelW = 0;
             const sampleStep = Math.max(1, Math.floor(n / 24));
             for (let i = 0; i < n; i += sampleStep) {
-                const w = ctx.measureText(String(labels[i] ?? '')).width;
+                const w = ctx.measureText(this._formatCategoryX(labels, i, style)).width;
                 if (w > maxLabelW) maxLabelW = w;
             }
-            const lastW = ctx.measureText(String(labels[n - 1] ?? '')).width;
+            const lastW = ctx.measureText(this._formatCategoryX(labels, n - 1, style)).width;
             if (lastW > maxLabelW) maxLabelW = lastW;
 
             const minSpacing = Math.max(24, maxLabelW + 14);
@@ -405,7 +515,7 @@
             const indices = [];
             let lastRight = -Infinity;
             for (let i = 0; i < n; i += step) {
-                const labelText = String(labels[i] ?? '');
+                const labelText = this._formatCategoryX(labels, i, style);
                 const halfW = ctx.measureText(labelText).width / 2;
                 const cx = xPositions[i];
                 if (cx - halfW >= lastRight + 8) {
@@ -419,15 +529,19 @@
         _drawCartesianFrame(ctx, cssW, cssH, yScaleInfo, style) {
             ctx.font = `${style.yFontSize}px ${DEFAULT_FONT_FAMILY}`;
             let maxYWidth = 0;
-            const tickStrings = yScaleInfo.ticks.map(formatNumber);
+            const tickStrings = yScaleInfo.ticks.map((val, idx) =>
+                style.yTickCallback
+                    ? String(style.yTickCallback(val, idx, yScaleInfo.ticks) ?? '')
+                    : formatNumber(val)
+            );
             for (let i = 0; i < tickStrings.length; i++) {
                 const w = ctx.measureText(tickStrings[i]).width;
                 if (w > maxYWidth) maxYWidth = w;
             }
 
-            const padTop = 12;
-            const padRight = 14;
-            const padBottom = Math.max(22, style.xFontSize + 13);
+            const padTop = 10;
+            const padRight = 12;
+            const padBottom = Math.max(22, style.xFontSize + 12);
             const padLeft = Math.ceil(maxYWidth) + 12;
 
             const plotLeft = padLeft;
@@ -485,7 +599,7 @@
                 ctx.lineTo(crispX, frame.plotBottom);
                 ctx.stroke();
 
-                const text = String(labels[idx] ?? '');
+                const text = this._formatCategoryX(labels, idx, style);
                 const halfW = ctx.measureText(text).width / 2;
                 const clampedX = clamp(x, halfW + 2, cssW - halfW - 2);
 
@@ -518,14 +632,15 @@
                 frame.plotW,
                 style.xFontSize,
                 style.xMaxTicksLimit,
-                xPositions
+                xPositions,
+                style
             );
             this._drawXLabelsAndGrid(ctx, cssW, labels, visibleXIndices, xPositions, frame, style);
 
             if (n > 0) {
                 const tension = typeof dataset.tension === 'number' ? dataset.tension : 0.25;
-                const strokeColor = dataset.borderColor || '#356fe4';
-                const fillColor = dataset.backgroundColor || 'rgba(53, 111, 228, 0.16)';
+                const strokeColor = dataset.borderColor || '#2563eb';
+                const fillColor = dataset.backgroundColor || 'rgba(37, 99, 235, 0.14)';
                 const lineWidth = dataset.borderWidth || 2;
 
                 ctx.save();
@@ -588,13 +703,25 @@
                     ctx.stroke();
                     ctx.restore();
 
-                    this._drawTooltip(ctx, cssW, cssH, hp.x, hp.y - 10, hp.label, dataset.label, hp.value, style.tooltip);
+                    this._drawTooltip(
+                        ctx,
+                        cssW,
+                        cssH,
+                        hp.x,
+                        hp.y - 10,
+                        hp.label,
+                        dataset.label,
+                        hp.value,
+                        this._hoverIndex,
+                        style.tooltip
+                    );
                 }
             }
 
             this._lastLayout = {
                 type: 'line',
                 isHorizontal: false,
+                isEmpty: false,
                 yMin: 0,
                 yMax: yScale.max,
                 frame,
@@ -621,18 +748,19 @@
                 frame.plotW,
                 style.xFontSize,
                 style.xMaxTicksLimit,
-                xPositions
+                xPositions,
+                style
             );
             this._drawXLabelsAndGrid(ctx, cssW, labels, visibleXIndices, xPositions, frame, style);
 
             const bars = new Array(n);
             if (n > 0) {
-                const fillColor = dataset.backgroundColor || '#356fe4';
+                const fillColor = dataset.backgroundColor || '#2563eb';
                 const borderColor = dataset.borderColor || '';
                 const borderWidth = dataset.borderWidth || 0;
                 const radius = dataset.borderRadius || 0;
                 const barW = slotW > 6
-                    ? Math.min(44, slotW * 0.72)
+                    ? Math.min(42, slotW * 0.72)
                     : Math.max(1, slotW - (slotW > 2.5 ? 0.8 : 0.2));
 
                 for (let i = 0; i < n; i++) {
@@ -642,6 +770,17 @@
                     const bx = cx - barW / 2;
                     const by = frame.plotBottom - barH;
                     bars[i] = { x: bx, y: by, w: barW, h: barH, cx, value: val, label: labels[i] };
+
+                    if (this._hoverIndex === i) {
+                        ctx.save();
+                        ctx.strokeStyle = style.xBorderColor;
+                        ctx.lineWidth = 1;
+                        ctx.beginPath();
+                        ctx.moveTo(Math.round(cx) + 0.5, frame.plotTop);
+                        ctx.lineTo(Math.round(cx) + 0.5, frame.plotBottom);
+                        ctx.stroke();
+                        ctx.restore();
+                    }
 
                     if (barH > 0) {
                         drawRoundedRect(ctx, bx, by, barW, barH, radius, radius, 0, 0);
@@ -656,7 +795,7 @@
 
                         if (this._hoverIndex === i) {
                             ctx.save();
-                            ctx.globalAlpha = 0.16;
+                            ctx.globalAlpha = 0.2;
                             ctx.fillStyle = borderColor || '#ffffff';
                             ctx.fill();
                             ctx.restore();
@@ -675,6 +814,7 @@
                         hb.label,
                         dataset.label,
                         hb.value,
+                        this._hoverIndex,
                         style.tooltip
                     );
                 }
@@ -683,6 +823,7 @@
             this._lastLayout = {
                 type: 'bar',
                 isHorizontal: false,
+                isEmpty: false,
                 yMin: 0,
                 yMax: yScale.max,
                 slotW,
@@ -699,15 +840,19 @@
 
             ctx.font = `${style.yFontSize}px ${DEFAULT_FONT_FAMILY}`;
             let maxCatW = 0;
+            const catLabels = new Array(n);
             for (let i = 0; i < n; i++) {
-                const w = ctx.measureText(String(labels[i] ?? '')).width;
+                catLabels[i] = style.yTickCallback
+                    ? String(style.yTickCallback(labels[i], i, labels) ?? '')
+                    : String(labels[i] ?? '');
+                const w = ctx.measureText(catLabels[i]).width;
                 if (w > maxCatW) maxCatW = w;
             }
-            const maxLabelAllowance = Math.min(128, Math.max(44, Math.floor(cssW * 0.34)));
+            const maxLabelAllowance = Math.min(136, Math.max(48, Math.floor(cssW * 0.36)));
             const labelColW = Math.min(Math.ceil(maxCatW), maxLabelAllowance);
 
-            const padTop = 10;
-            const padRight = 16;
+            const padTop = 8;
+            const padRight = 14;
             const padBottom = Math.max(22, style.xFontSize + 12);
             const padLeft = labelColW + 12;
 
@@ -735,7 +880,9 @@
                 ctx.lineTo(crispX, plotBottom);
                 ctx.stroke();
 
-                const text = formatNumber(val);
+                const text = style.xTickCallback
+                    ? String(style.xTickCallback(val, i, xScale.ticks) ?? '')
+                    : formatNumber(val);
                 const halfW = ctx.measureText(text).width / 2;
                 const clampedX = clamp(x, halfW + 2, cssW - halfW - 2);
                 ctx.fillStyle = style.xTickColor;
@@ -755,11 +902,11 @@
             const visibleYIndices = [];
 
             if (n > 0) {
-                const fillColor = dataset.backgroundColor || '#356fe4';
+                const fillColor = dataset.backgroundColor || '#2563eb';
                 const borderColor = dataset.borderColor || '';
                 const borderWidth = dataset.borderWidth || 0;
                 const radius = dataset.borderRadius || 0;
-                const barH = Math.min(24, Math.max(2, slotH * 0.66));
+                const barH = Math.min(22, Math.max(2, slotH * 0.66));
                 const labelStep = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotH / (style.yFontSize + 3)))));
 
                 ctx.font = `${style.yFontSize}px ${DEFAULT_FONT_FAMILY}`;
@@ -772,11 +919,18 @@
                     const barW = (val / xScale.max) * plotW;
                     const bx = plotLeft;
                     const by = cy - barH / 2;
-                    bars[i] = { x: bx, y: by, w: barW, h: barH, cy, value: val, label: labels[i] };
+                    bars[i] = { x: bx, y: by, w: barW, h: barH, cy, value: val, label: catLabels[i] };
+
+                    if (this._hoverIndex === i) {
+                        ctx.save();
+                        ctx.fillStyle = style.yGridColor;
+                        ctx.fillRect(plotLeft, plotTop + i * slotH, plotW, slotH);
+                        ctx.restore();
+                    }
 
                     if (i % labelStep === 0) {
                         visibleYIndices.push(i);
-                        const displayLabel = truncateTextToWidth(ctx, labels[i], labelColW);
+                        const displayLabel = truncateTextToWidth(ctx, catLabels[i], labelColW);
                         ctx.fillStyle = style.yTickColor;
                         ctx.fillText(displayLabel, plotLeft - 8, cy);
                     }
@@ -794,7 +948,7 @@
 
                         if (this._hoverIndex === i) {
                             ctx.save();
-                            ctx.globalAlpha = 0.16;
+                            ctx.globalAlpha = 0.2;
                             ctx.fillStyle = borderColor || '#ffffff';
                             ctx.fill();
                             ctx.restore();
@@ -813,6 +967,7 @@
                         hb.label,
                         dataset.label,
                         hb.value,
+                        this._hoverIndex,
                         style.tooltip
                     );
                 }
@@ -821,6 +976,7 @@
             this._lastLayout = {
                 type: 'bar',
                 isHorizontal: true,
+                isEmpty: false,
                 xMin: 0,
                 xMax: xScale.max,
                 slotH,
@@ -830,8 +986,8 @@
             };
         }
 
-        _drawTooltip(ctx, cssW, cssH, anchorX, anchorY, titleText, seriesLabel, value, tooltipOpts) {
-            const pad = typeof tooltipOpts.padding === 'number' ? tooltipOpts.padding : 9;
+        _drawTooltip(ctx, cssW, cssH, anchorX, anchorY, titleText, seriesLabel, value, index, tooltipOpts) {
+            const pad = typeof tooltipOpts.padding === 'number' ? tooltipOpts.padding : 8;
             const bg = tooltipOpts.backgroundColor || '#ffffff';
             const titleColor = tooltipOpts.titleColor || '#121923';
             const bodyColor = tooltipOpts.bodyColor || '#566477';
@@ -839,8 +995,22 @@
             const borderWidth = typeof tooltipOpts.borderWidth === 'number' ? tooltipOpts.borderWidth : 1;
 
             const title = String(titleText ?? '');
-            const formattedVal = formatNumber(value);
-            const body = seriesLabel ? `${seriesLabel}: ${formattedVal}` : formattedVal;
+            let body;
+            if (typeof tooltipOpts.formatValue === 'function') {
+                const customVal = String(tooltipOpts.formatValue(value, titleText, index) ?? '');
+                if (
+                    !seriesLabel ||
+                    tooltipOpts.displaySeriesLabel === false ||
+                    customVal.toLowerCase().startsWith(String(seriesLabel).toLowerCase())
+                ) {
+                    body = customVal;
+                } else {
+                    body = `${seriesLabel}: ${customVal}`;
+                }
+            } else {
+                const formattedVal = formatNumber(value);
+                body = seriesLabel ? `${seriesLabel}: ${formattedVal}` : formattedVal;
+            }
 
             ctx.save();
             ctx.font = `700 11px ${DEFAULT_FONT_FAMILY}`;
@@ -858,7 +1028,7 @@
                 boxY = clamp(anchorY + 18, 4, Math.max(4, cssH - boxH - 4));
             }
 
-            drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 8, 8, 8, 8);
+            drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 6, 6, 6, 6);
             ctx.fillStyle = bg;
             ctx.fill();
             if (borderWidth > 0) {
@@ -883,7 +1053,7 @@
         }
 
         _handlePointerMove(ev) {
-            if (this._destroyed || !this._lastLayout || !ev) return;
+            if (this._destroyed || !this._lastLayout || this._lastLayout.isEmpty || !ev) return;
             const rect = typeof this.canvas.getBoundingClientRect === 'function'
                 ? this.canvas.getBoundingClientRect()
                 : { left: 0, top: 0 };
@@ -924,6 +1094,56 @@
                         const ratio = (mx - frame.plotLeft) / frame.plotW;
                         nextIdx = clamp(Math.round(ratio * (n - 1)), 0, n - 1);
                     }
+                }
+            }
+
+            if (nextIdx !== this._hoverIndex) {
+                this._hoverIndex = nextIdx;
+                this._render();
+            }
+        }
+
+        _handleKeyDown(ev) {
+            if (this._destroyed || !this._lastLayout || !ev) return;
+            const layout = this._lastLayout;
+
+            if (ev.key === 'Escape') {
+                if (this._hoverIndex !== -1) {
+                    if (typeof ev.preventDefault === 'function') ev.preventDefault();
+                    this._hoverIndex = -1;
+                    this._render();
+                }
+                return;
+            }
+
+            if (layout.isEmpty) return;
+
+            const items = layout.isHorizontal
+                ? layout.bars
+                : (layout.type === 'bar' ? layout.bars : layout.points);
+            const n = Array.isArray(items) ? items.length : 0;
+            if (n <= 0) return;
+
+            let nextIdx = this._hoverIndex;
+            if (layout.isHorizontal) {
+                if (ev.key === 'ArrowDown') {
+                    if (typeof ev.preventDefault === 'function') ev.preventDefault();
+                    nextIdx = this._hoverIndex < 0 ? 0 : Math.min(n - 1, this._hoverIndex + 1);
+                } else if (ev.key === 'ArrowUp') {
+                    if (typeof ev.preventDefault === 'function') ev.preventDefault();
+                    nextIdx = this._hoverIndex < 0 ? n - 1 : Math.max(0, this._hoverIndex - 1);
+                } else {
+                    return;
+                }
+            } else {
+                if (ev.key === 'ArrowRight') {
+                    if (typeof ev.preventDefault === 'function') ev.preventDefault();
+                    nextIdx = this._hoverIndex < 0 ? 0 : Math.min(n - 1, this._hoverIndex + 1);
+                } else if (ev.key === 'ArrowLeft') {
+                    if (typeof ev.preventDefault === 'function') ev.preventDefault();
+                    nextIdx = this._hoverIndex < 0 ? n - 1 : Math.max(0, this._hoverIndex - 1);
+                } else {
+                    return;
                 }
             }
 

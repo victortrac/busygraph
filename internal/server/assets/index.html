@@ -7,76 +7,137 @@
     <title>BusyGraph Dashboard</title>
     <script src="/assets/charts.js"></script>
     <style>
-        :root {
+        :root,
+        [data-theme="light"] {
             color-scheme: light;
-            --bg: #eff2f7;
-            --bg-strong: #e6ebf3;
-            --panel: #f8fafc;
+            --bg: #f3f5f8;
+            --bg-strong: #ebeff5;
+            --panel: #ffffff;
+            --panel-subtle: #f8fafc;
             --panel-strong: #ffffff;
-            --surface-raised: rgba(255, 255, 255, 0.82);
-            --surface-overlay: rgba(255, 255, 255, 0.88);
-            --border: #d6dde8;
-            --text: #121923;
-            --muted: #566477;
-            --subtle: #55657a;
-            --shadow: 0 20px 48px rgba(15, 23, 36, 0.08);
-            --accent-keyboard: #356fe4;
-            --accent-keyboard-fill: rgba(53, 111, 228, 0.16);
-            --accent-mouse: #b56a1d;
-            --accent-mouse-fill: rgba(181, 106, 29, 0.16);
-            --accent-call: #c95748;
-            --accent-call-fill: rgba(201, 87, 72, 0.18);
-            --calendar-0: #e3e8f0;
-            --calendar-1: #c9dafc;
-            --calendar-2: #91b2f7;
-            --calendar-3: #5f86df;
-            --calendar-4: #314f99;
-            --gridline: rgba(93, 108, 130, 0.18);
-            --weekend-tint: rgba(29, 41, 57, 0.05);
-            --activity-heat-low: #f7d8ae;
-            --activity-heat-high: #d16a2c;
-            --status-idle: #a9b4c5;
-            --status-live: #c95748;
-            --status-idle-ring: rgba(169, 180, 197, 0.18);
-            --status-live-ring: rgba(201, 87, 72, 0.18);
-            --spinner-track: rgba(214, 221, 232, 0.8);
+            --surface-sticky: rgba(255, 255, 255, 0.94);
+            --surface-overlay: rgba(255, 255, 255, 0.86);
+            --border: #d5dde7;
+            --border-strong: #b9c5d4;
+            --divider: #e4eaf2;
+            --text: #0f1724;
+            --muted: #4b596d;
+            --subtle: #64748b;
+            --shadow: 0 1px 2px rgba(15, 23, 36, 0.04), 0 4px 12px rgba(15, 23, 36, 0.03);
+            --shadow-float: 0 8px 24px rgba(15, 23, 36, 0.12);
+            --accent-keyboard: #245fd9;
+            --accent-keyboard-fill: rgba(36, 95, 217, 0.13);
+            --accent-mouse: #b45b12;
+            --accent-mouse-fill: rgba(180, 91, 18, 0.14);
+            --accent-call: #c84337;
+            --accent-call-fill: rgba(200, 67, 55, 0.16);
+            --calendar-0: #e6ebf2;
+            --calendar-1: #c7dafb;
+            --calendar-2: #8fb4f6;
+            --calendar-3: #4e7fe1;
+            --calendar-4: #1d4bad;
+            --gridline: rgba(100, 116, 139, 0.16);
+            --weekend-tint: rgba(15, 23, 36, 0.036);
+            --activity-heat-low: #cfe0fb;
+            --activity-heat-high: #1c4eb8;
+            --status-ok: #157f4b;
+            --status-ok-bg: rgba(21, 127, 75, 0.09);
+            --status-ok-border: rgba(21, 127, 75, 0.26);
+            --status-warn: #b85014;
+            --status-warn-bg: rgba(184, 80, 20, 0.11);
+            --status-warn-border: rgba(184, 80, 20, 0.32);
+            --status-idle: #8c9bb0;
+            --status-live: #c84337;
+            --spinner-track: rgba(213, 221, 231, 0.85);
         }
 
         @media (prefers-color-scheme: dark) {
-            :root {
+            :root:not([data-theme="light"]):not([data-theme="dark"]),
+            [data-theme="system"] {
                 color-scheme: dark;
-                --bg: #0f141b;
-                --bg-strong: #131a23;
-                --panel: #171f2a;
-                --panel-strong: #1b2430;
-                --surface-raised: rgba(27, 36, 48, 0.92);
-                --surface-overlay: rgba(27, 36, 48, 0.9);
-                --border: #2b3746;
-                --text: #edf2fa;
-                --muted: #a9b4c6;
-                --subtle: #8694ab;
-                --shadow: 0 24px 54px rgba(0, 0, 0, 0.34);
-                --accent-keyboard: #81a9ff;
-                --accent-keyboard-fill: rgba(129, 169, 255, 0.18);
-                --accent-mouse: #efb263;
-                --accent-mouse-fill: rgba(239, 178, 99, 0.18);
-                --accent-call: #ff8a7d;
-                --accent-call-fill: rgba(255, 138, 125, 0.2);
-                --calendar-0: #273241;
-                --calendar-1: #334c78;
-                --calendar-2: #4b6fb3;
-                --calendar-3: #6995ef;
-                --calendar-4: #9dc0ff;
-                --gridline: rgba(255, 255, 255, 0.09);
-                --weekend-tint: rgba(255, 255, 255, 0.035);
-                --activity-heat-low: #7f5e31;
-                --activity-heat-high: #ffd2a3;
-                --status-idle: #63748a;
-                --status-live: #ff8a7d;
-                --status-idle-ring: rgba(99, 116, 138, 0.2);
-                --status-live-ring: rgba(255, 138, 125, 0.22);
-                --spinner-track: rgba(43, 55, 70, 0.8);
+                --bg: #0d1218;
+                --bg-strong: #10161e;
+                --panel: #141b24;
+                --panel-subtle: #18212c;
+                --panel-strong: #1b2531;
+                --surface-sticky: rgba(20, 27, 36, 0.94);
+                --surface-overlay: rgba(20, 27, 36, 0.88);
+                --border: #263242;
+                --border-strong: #37475c;
+                --divider: #1f2a37;
+                --text: #ebf1f8;
+                --muted: #9aa8bc;
+                --subtle: #7c8b9f;
+                --shadow: 0 1px 3px rgba(0, 0, 0, 0.24), 0 6px 16px rgba(0, 0, 0, 0.16);
+                --shadow-float: 0 10px 28px rgba(0, 0, 0, 0.45);
+                --accent-keyboard: #6ea2ff;
+                --accent-keyboard-fill: rgba(110, 162, 255, 0.17);
+                --accent-mouse: #ec9f46;
+                --accent-mouse-fill: rgba(236, 159, 70, 0.17);
+                --accent-call: #ff7b6b;
+                --accent-call-fill: rgba(255, 123, 107, 0.19);
+                --calendar-0: #1e2835;
+                --calendar-1: #253d64;
+                --calendar-2: #365e9c;
+                --calendar-3: #5284d8;
+                --calendar-4: #8dbaff;
+                --gridline: rgba(148, 163, 184, 0.12);
+                --weekend-tint: rgba(255, 255, 255, 0.028);
+                --activity-heat-low: #203960;
+                --activity-heat-high: #86b6ff;
+                --status-ok: #3dd68c;
+                --status-ok-bg: rgba(61, 214, 140, 0.11);
+                --status-ok-border: rgba(61, 214, 140, 0.28);
+                --status-warn: #f59e0b;
+                --status-warn-bg: rgba(245, 158, 11, 0.14);
+                --status-warn-border: rgba(245, 158, 11, 0.34);
+                --status-idle: #64748b;
+                --status-live: #ff7b6b;
+                --spinner-track: rgba(38, 50, 66, 0.85);
             }
+        }
+
+        [data-theme="dark"] {
+            color-scheme: dark;
+            --bg: #0d1218;
+            --bg-strong: #10161e;
+            --panel: #141b24;
+            --panel-subtle: #18212c;
+            --panel-strong: #1b2531;
+            --surface-sticky: rgba(20, 27, 36, 0.94);
+            --surface-overlay: rgba(20, 27, 36, 0.88);
+            --border: #263242;
+            --border-strong: #37475c;
+            --divider: #1f2a37;
+            --text: #ebf1f8;
+            --muted: #9aa8bc;
+            --subtle: #7c8b9f;
+            --shadow: 0 1px 3px rgba(0, 0, 0, 0.24), 0 6px 16px rgba(0, 0, 0, 0.16);
+            --shadow-float: 0 10px 28px rgba(0, 0, 0, 0.45);
+            --accent-keyboard: #6ea2ff;
+            --accent-keyboard-fill: rgba(110, 162, 255, 0.17);
+            --accent-mouse: #ec9f46;
+            --accent-mouse-fill: rgba(236, 159, 70, 0.17);
+            --accent-call: #ff7b6b;
+            --accent-call-fill: rgba(255, 123, 107, 0.19);
+            --calendar-0: #1e2835;
+            --calendar-1: #253d64;
+            --calendar-2: #365e9c;
+            --calendar-3: #5284d8;
+            --calendar-4: #8dbaff;
+            --gridline: rgba(148, 163, 184, 0.12);
+            --weekend-tint: rgba(255, 255, 255, 0.028);
+            --activity-heat-low: #203960;
+            --activity-heat-high: #86b6ff;
+            --status-ok: #3dd68c;
+            --status-ok-bg: rgba(61, 214, 140, 0.11);
+            --status-ok-border: rgba(61, 214, 140, 0.28);
+            --status-warn: #f59e0b;
+            --status-warn-bg: rgba(245, 158, 11, 0.14);
+            --status-warn-border: rgba(245, 158, 11, 0.34);
+            --status-idle: #64748b;
+            --status-live: #ff7b6b;
+            --spinner-track: rgba(38, 50, 66, 0.85);
         }
 
         * {
@@ -87,197 +148,395 @@
         body {
             margin: 0;
             min-height: 100%;
+            background: var(--bg);
+            color: var(--text);
         }
 
         body {
-            font-family: "Avenir Next", "Segoe UI Variable", "SF Pro Text", "Segoe UI", sans-serif;
-            background:
-                radial-gradient(circle at top left, rgba(255, 255, 255, 0.42), transparent 28%),
-                linear-gradient(180deg, var(--bg), var(--bg-strong));
-            color: var(--text);
+            font-family: "Avenir Next", "IBM Plex Sans", "Adwaita Sans", "Segoe UI Variable", "SF Pro Text", "Segoe UI", "DejaVu Sans", "Noto Sans Symbols 2", system-ui, sans-serif;
             font-variant-numeric: tabular-nums;
+            line-height: 1.4;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        button:focus-visible,
+        canvas:focus-visible,
+        .day-cell:focus-visible {
+            outline: 2px solid var(--accent-keyboard);
+            outline-offset: 2px;
         }
 
         .app-shell {
             width: min(1360px, calc(100% - 28px));
             margin: 0 auto;
-            padding: 24px 0 44px;
+            padding: 18px 0 42px;
         }
 
+        /* Masthead */
         .dashboard-header {
             display: flex;
             justify-content: space-between;
-            align-items: flex-end;
-            gap: 20px;
-            margin-bottom: 20px;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 14px 20px;
+            padding-bottom: 14px;
+            margin-bottom: 18px;
+            border-bottom: 1px solid var(--border);
+        }
+
+        .masthead-brand {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
         }
 
         .eyebrow,
-        .section-kicker {
-            margin: 0 0 6px;
+        .section-kicker,
+        .zone-tag {
+            margin: 0;
             color: var(--subtle);
-            font-size: 0.74rem;
+            font-size: 0.69rem;
             font-weight: 700;
-            letter-spacing: 0.14em;
+            letter-spacing: 0.12em;
             text-transform: uppercase;
         }
 
-        .dashboard-header h1,
-        .panel-header h2,
-        .section-heading h2 {
-            margin: 0;
-            color: var(--text);
-            letter-spacing: -0.03em;
-        }
-
         .dashboard-header h1 {
-            font-size: clamp(1.9rem, 3vw, 2.7rem);
-            line-height: 1;
+            margin: 0;
+            font-size: clamp(1.35rem, 2.1vw, 1.72rem);
+            font-weight: 700;
+            letter-spacing: -0.025em;
+            line-height: 1.15;
+            color: var(--text);
         }
 
-        .header-summary,
-        .panel-note,
-        .section-note,
-        .metric-meta,
-        .stat-label,
-        .chart-subtitle,
-        .status-caption {
-            color: var(--muted);
+        .masthead-controls {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px;
         }
 
-        .header-summary {
-            max-width: 56rem;
-            margin: 10px 0 0;
-            font-size: 0.95rem;
-            line-height: 1.6;
-        }
-
+        /* Compact Segmented Pills & Badges */
+        .seg-control,
         .range-control {
             display: inline-flex;
             align-items: center;
-            gap: 6px;
-            padding: 5px;
+            gap: 2px;
+            padding: 3px;
             border: 1px solid var(--border);
-            border-radius: 999px;
-            background: var(--surface-raised);
-            box-shadow: var(--shadow);
+            border-radius: 8px;
+            background: var(--panel-subtle);
         }
 
+        .seg-btn,
         .range-btn {
             border: 0;
-            border-radius: 999px;
-            padding: 10px 14px;
+            border-radius: 5px;
+            padding: 5px 10px;
             background: transparent;
             color: var(--muted);
             cursor: pointer;
             font: inherit;
-            font-size: 0.82rem;
-            font-weight: 700;
-            letter-spacing: 0.05em;
-            text-transform: uppercase;
-            transition: background-color 140ms ease, color 140ms ease, transform 140ms ease;
+            font-size: 0.74rem;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            white-space: nowrap;
+            transition: background-color 120ms ease, color 120ms ease;
         }
 
+        .range-btn {
+            padding: 6px 11px;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+        }
+
+        .seg-btn:hover,
         .range-btn:hover {
             color: var(--text);
             background: var(--panel);
         }
 
+        .seg-btn.is-active,
         .range-btn.is-active {
             color: var(--panel-strong);
             background: var(--text);
-            transform: translateY(-1px);
         }
 
-        .range-btn:focus-visible {
-            outline: 2px solid var(--accent-keyboard);
-            outline-offset: 2px;
+        .host-badge,
+        .live-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 5px 10px;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: var(--panel);
+            font-size: 0.74rem;
+            font-weight: 600;
+            color: var(--muted);
+            white-space: nowrap;
         }
 
+        .host-badge strong {
+            color: var(--text);
+            font-weight: 700;
+        }
+
+        .live-badge.is-live {
+            background: var(--status-ok-bg);
+            border-color: var(--status-ok-border);
+            color: var(--text);
+        }
+
+        .live-badge.is-offline {
+            background: var(--status-warn-bg);
+            border-color: var(--status-warn-border);
+            color: var(--status-warn);
+        }
+
+        .live-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 999px;
+            background: var(--status-idle);
+            flex-shrink: 0;
+        }
+
+        .live-badge.is-live .live-dot {
+            background: var(--status-ok);
+        }
+
+        .live-badge.is-offline .live-dot {
+            background: var(--status-warn);
+        }
+
+        /* Zone Headers */
+        .zone-block {
+            margin-bottom: 22px;
+        }
+
+        .zone-header {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px 16px;
+            margin-bottom: 10px;
+        }
+
+        .zone-desc {
+            font-size: 0.76rem;
+            color: var(--subtle);
+        }
+
+        /* Panels */
         .panel,
-        .metric-card,
         .chart-panel {
             min-width: 0;
             border: 1px solid var(--border);
-            background: var(--surface-raised);
+            border-radius: 11px;
+            background: var(--panel);
             box-shadow: var(--shadow);
         }
 
         .panel {
-            border-radius: 22px;
-            padding: 20px;
-            margin-bottom: 18px;
+            padding: 14px 16px;
+            margin-bottom: 12px;
         }
 
-        .panel-header,
-        .section-heading {
+        .panel-header {
             display: flex;
             justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px 16px;
+            margin-bottom: 12px;
+        }
+
+        .panel-title-group {
+            display: flex;
             align-items: baseline;
-            gap: 16px;
-            margin-bottom: 16px;
+            gap: 10px;
+            flex-wrap: wrap;
         }
 
         .panel-header h2,
         .section-heading h2 {
-            font-size: 1.18rem;
-            line-height: 1.1;
+            margin: 0;
+            font-size: 0.98rem;
+            font-weight: 700;
+            letter-spacing: -0.015em;
+            color: var(--text);
         }
 
-        .panel-note,
-        .section-note {
-            margin: 0;
-            font-size: 0.82rem;
-            line-height: 1.5;
-            max-width: 28rem;
-            text-align: right;
+        .panel-controls {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px 14px;
+        }
+
+        /* Heatmap Legend & Canvas */
+        .heatmap-legend,
+        .calendar-legend {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.71rem;
+            color: var(--subtle);
+            white-space: nowrap;
+        }
+
+        .legend-swatch {
+            display: inline-block;
+            width: 10px;
+            height: 10px;
+            border-radius: 2px;
+            border: 1px solid var(--border);
+        }
+
+        .legend-swatch--idle {
+            background: var(--panel-strong);
+        }
+
+        .legend-swatch--call {
+            background: var(--accent-call);
+            border-color: transparent;
+        }
+
+        .legend-ramp {
+            display: inline-block;
+            width: 44px;
+            height: 8px;
+            border-radius: 2px;
+            background: linear-gradient(90deg, var(--activity-heat-low), var(--activity-heat-high));
+        }
+
+        .legend-sep {
+            color: var(--border-strong);
         }
 
         .canvas-scroll {
             overflow-x: auto;
-            padding-bottom: 4px;
+            padding-bottom: 2px;
         }
 
-        #heatmapCanvas,
-        #callHeatmapCanvas {
+        #heatmapCanvas {
             display: block;
+            cursor: crosshair;
+            border-radius: 4px;
         }
 
+        /* Selected Day Inspector */
+        .day-inspector {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px 16px;
+            margin-top: 10px;
+            padding: 9px 12px;
+            border: 1px solid var(--border-strong);
+            border-radius: 8px;
+            background: var(--panel-subtle);
+            font-size: 0.78rem;
+        }
+
+        .day-inspector[hidden] {
+            display: none;
+        }
+
+        .inspector-head {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-weight: 700;
+            color: var(--text);
+        }
+
+        .inspector-badge {
+            font-size: 0.67rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            padding: 2px 6px;
+            border-radius: 4px;
+            background: var(--accent-keyboard-fill);
+            color: var(--accent-keyboard);
+        }
+
+        .inspector-metrics {
+            display: flex;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 6px 16px;
+            color: var(--muted);
+        }
+
+        .inspector-metrics strong {
+            color: var(--text);
+            font-weight: 700;
+        }
+
+        .inspector-clear {
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 4px 9px;
+            background: var(--panel);
+            color: var(--muted);
+            font: inherit;
+            font-size: 0.72rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .inspector-clear:hover {
+            color: var(--text);
+            border-color: var(--border-strong);
+        }
+
+        /* Annual Activity Calendar */
         .calendar-shell {
             display: flex;
             align-items: flex-end;
             justify-content: center;
-            gap: 10px;
+            gap: 8px;
             overflow-x: auto;
             color: var(--subtle);
             font-size: 10px;
+            padding: 2px 0;
         }
 
         .heatmap-days {
             display: grid;
             grid-template-rows: 15px repeat(7, 11px);
-            gap: 1px;
+            gap: 2px;
             margin-right: 4px;
             text-align: right;
             line-height: 11px;
+            flex-shrink: 0;
         }
 
         .heatmap-content {
             display: flex;
             flex-direction: column;
+            flex-shrink: 0;
         }
 
         .heatmap-months {
             display: grid;
             grid-template-columns: repeat(53, 11px);
-            gap: 1px;
+            gap: 2px;
             height: 15px;
-            margin-bottom: 1px;
+            margin-bottom: 2px;
         }
 
         .month-label {
             text-align: left;
             color: var(--subtle);
+            white-space: nowrap;
         }
 
         .heatmap-grid {
@@ -285,14 +544,28 @@
             grid-template-columns: repeat(53, 11px);
             grid-template-rows: repeat(7, 11px);
             grid-auto-flow: column;
-            gap: 1px;
+            gap: 2px;
         }
 
         .day-cell {
-            width: 10px;
-            height: 10px;
-            border-radius: 3px;
+            width: 11px;
+            height: 11px;
+            border-radius: 2px;
             background: var(--calendar-0);
+            cursor: pointer;
+            transition: transform 90ms ease;
+        }
+
+        .day-cell:hover {
+            transform: scale(1.18);
+            outline: 1px solid var(--text);
+            z-index: 2;
+        }
+
+        .day-cell.is-selected {
+            outline: 2px solid var(--accent-call);
+            outline-offset: 1px;
+            z-index: 3;
         }
 
         .day-cell.l1 {
@@ -311,59 +584,113 @@
             background: var(--calendar-4);
         }
 
+        .calendar-scale-note {
+            font-size: 0.71rem;
+            color: var(--subtle);
+        }
+
+        /* Zone 2 Sticky Range Toolbar */
+        .sticky-toolbar {
+            position: sticky;
+            top: 10px;
+            z-index: 20;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px 16px;
+            padding: 8px 12px;
+            margin-bottom: 16px;
+            border: 1px solid var(--border-strong);
+            border-radius: 10px;
+            background: var(--surface-sticky);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            box-shadow: var(--shadow);
+        }
+
+        .window-context {
+            display: flex;
+            align-items: baseline;
+            flex-wrap: wrap;
+            gap: 6px 10px;
+        }
+
+        .window-summary {
+            margin: 0;
+            font-size: 0.84rem;
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        /* Windowed Telemetry Sections */
         .section-block {
-            margin-bottom: 22px;
+            margin-bottom: 18px;
         }
 
-        .stats-grid,
-        .chart-grid {
+        .section-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px 14px;
+            margin-bottom: 8px;
+        }
+
+        .section-title-inline {
+            display: flex;
+            align-items: baseline;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .accent-dot {
+            display: inline-block;
+            width: 7px;
+            height: 7px;
+            border-radius: 999px;
+            margin-right: 6px;
+            vertical-align: middle;
+        }
+
+        .accent-dot--keyboard {
+            background: var(--accent-keyboard);
+        }
+
+        .accent-dot--mouse {
+            background: var(--accent-mouse);
+        }
+
+        .accent-dot--call {
+            background: var(--accent-call);
+        }
+
+        /* Tabular Instrument Metric Strips */
+        .metric-strip {
             display: grid;
-            gap: 14px;
-        }
-
-        .stats-grid {
             grid-template-columns: repeat(3, minmax(0, 1fr));
-        }
-
-        .chart-grid {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-
-        .metric-card,
-        .chart-panel {
-            border-radius: 18px;
-            padding: 18px;
-            position: relative;
+            border: 1px solid var(--border);
+            border-radius: 11px;
+            background: var(--panel);
+            box-shadow: var(--shadow);
             overflow: hidden;
         }
 
-        .metric-card::before {
-            content: "";
-            position: absolute;
-            inset: 0 auto auto 0;
-            width: 100%;
-            height: 3px;
-            background: var(--metric-accent, var(--border));
+        .metric-cell {
+            padding: 12px 16px;
+            min-width: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
         }
 
-        .metric-card--keyboard,
-        .chart-panel--keyboard {
-            --metric-accent: var(--accent-keyboard);
-        }
-
-        .metric-card--mouse,
-        .chart-panel--mouse {
-            --metric-accent: var(--accent-mouse);
-        }
-
-        .metric-card--call,
-        .chart-panel--call {
-            --metric-accent: var(--accent-call);
+        .metric-cell + .metric-cell {
+            border-left: 1px solid var(--divider);
         }
 
         .metric-label {
-            margin: 0 0 10px;
-            font-size: 0.78rem;
+            margin: 0;
+            font-size: 0.69rem;
             font-weight: 700;
             letter-spacing: 0.08em;
             text-transform: uppercase;
@@ -373,74 +700,98 @@
         .metric-value {
             margin: 0;
             color: var(--text);
-            font-size: clamp(1.8rem, 3.2vw, 2.5rem);
+            font-size: clamp(1.38rem, 2.2vw, 1.76rem);
             font-weight: 700;
-            letter-spacing: -0.04em;
-            line-height: 1;
+            letter-spacing: -0.03em;
+            line-height: 1.08;
         }
 
-        .metric-meta {
-            margin: 10px 0 0;
-            font-size: 0.88rem;
-            line-height: 1.45;
-        }
-
-        .chart-panel h3 {
+        .metric-sub {
             margin: 0;
-            font-size: 0.98rem;
-            letter-spacing: -0.02em;
+            font-size: 0.76rem;
+            color: var(--muted);
+            line-height: 1.35;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        /* Charts */
+        .chart-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+            margin-top: 10px;
+        }
+
+        .chart-single {
+            margin-top: 10px;
+        }
+
+        .chart-panel {
+            padding: 13px 15px;
+            position: relative;
         }
 
         .chart-header {
             display: flex;
             justify-content: space-between;
-            gap: 12px;
-            margin-bottom: 12px;
-            align-items: baseline;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 8px 12px;
+            margin-bottom: 10px;
         }
 
-        .chart-subtitle {
+        .chart-panel h3 {
             margin: 0;
-            font-size: 0.8rem;
-            line-height: 1.5;
-            text-align: right;
+            font-size: 0.88rem;
+            font-weight: 700;
+            letter-spacing: -0.01em;
+            color: var(--text);
+        }
+
+        .chart-unit {
+            font-size: 0.72rem;
+            color: var(--subtle);
+            font-weight: 500;
         }
 
         .chart-wrap {
             position: relative;
-            height: 212px;
+            height: 196px;
         }
 
         .chart-wrap--compact {
-            height: 184px;
+            height: 176px;
         }
 
+        /* Call Status Pill & Spinners */
         .call-status {
             display: inline-flex;
             align-items: center;
-            gap: 10px;
-            padding: 8px 12px;
+            gap: 8px;
+            padding: 4px 10px;
             border-radius: 999px;
             border: 1px solid var(--border);
             background: var(--panel);
         }
 
         .call-indicator {
-            width: 10px;
-            height: 10px;
+            width: 8px;
+            height: 8px;
             border-radius: 999px;
             background: var(--status-idle);
-            box-shadow: 0 0 0 6px var(--status-idle-ring);
         }
 
         .call-indicator.active {
             background: var(--status-live);
-            box-shadow: 0 0 0 6px var(--status-live-ring);
+            box-shadow: 0 0 0 3px var(--accent-call-fill);
         }
 
         .status-caption {
-            font-size: 0.8rem;
+            font-size: 0.75rem;
             font-weight: 600;
+            color: var(--muted);
             white-space: nowrap;
         }
 
@@ -450,7 +801,7 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            border-radius: 14px;
+            border-radius: 8px;
             background: var(--surface-overlay);
         }
 
@@ -459,16 +810,56 @@
         }
 
         .spinner {
-            width: 24px;
-            height: 24px;
+            width: 20px;
+            height: 20px;
             border-radius: 999px;
-            border: 3px solid var(--spinner-track);
+            border: 2px solid var(--spinner-track);
             border-top-color: var(--accent-call);
-            animation: spin 0.8s linear infinite;
+            animation: spin 0.75s linear infinite;
         }
 
-        .chart-grid--offset {
-            margin-top: 14px;
+        /* Floating Custom Tooltip */
+        .floating-tooltip {
+            position: fixed;
+            top: 0;
+            left: 0;
+            z-index: 100;
+            pointer-events: none;
+            padding: 8px 10px;
+            border-radius: 7px;
+            border: 1px solid var(--border-strong);
+            background: var(--panel-strong);
+            box-shadow: var(--shadow-float);
+            font-size: 0.74rem;
+            line-height: 1.4;
+            color: var(--muted);
+            max-width: 260px;
+        }
+
+        .floating-tooltip[hidden] {
+            display: none;
+        }
+
+        .ft-title {
+            font-weight: 700;
+            color: var(--text);
+            margin-bottom: 3px;
+        }
+
+        .ft-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 12px;
+        }
+
+        .ft-row strong {
+            color: var(--text);
+            font-weight: 600;
+        }
+
+        .ft-call {
+            color: var(--accent-call);
+            font-weight: 600;
         }
 
         @keyframes spin {
@@ -477,53 +868,59 @@
             }
         }
 
-        @media (max-width: 1080px) {
-            .dashboard-header,
-            .panel-header,
-            .section-heading,
-            .chart-header {
-                flex-direction: column;
-                align-items: flex-start;
-            }
-
-            .panel-note,
-            .section-note,
-            .chart-subtitle {
-                max-width: none;
-                text-align: left;
-            }
-        }
-
         @media (max-width: 900px) {
-            .stats-grid,
             .chart-grid {
                 grid-template-columns: 1fr;
             }
         }
 
-        @media (max-width: 720px) {
+        @media (max-width: 760px) {
             .app-shell {
-                width: min(100% - 18px, 1360px);
-                padding-top: 18px;
+                width: calc(100% - 20px);
+                padding: 14px 0 32px;
             }
 
-            .panel,
-            .metric-card,
-            .chart-panel {
-                border-radius: 18px;
-                padding: 16px;
+            .dashboard-header {
+                align-items: flex-start;
+            }
+
+            .masthead-controls {
+                width: 100%;
+            }
+
+            .metric-strip {
+                grid-template-columns: 1fr;
+            }
+
+            .metric-cell + .metric-cell {
+                border-left: 0;
+                border-top: 1px solid var(--divider);
+            }
+
+            .metric-sub {
+                white-space: normal;
+            }
+
+            .sticky-toolbar {
+                top: 6px;
+                padding: 8px 10px;
             }
 
             .range-control {
-                flex-wrap: wrap;
                 width: 100%;
-                justify-content: flex-start;
+                justify-content: space-between;
             }
 
             .range-btn {
-                flex: 1 1 calc(33.333% - 6px);
-                min-width: 72px;
+                flex: 1 1 0;
                 text-align: center;
+                padding: 6px 6px;
+            }
+        }
+
+        @media (max-width: 680px) {
+            .calendar-shell {
+                justify-content: flex-start;
             }
         }
     </style>
@@ -532,252 +929,480 @@
 <body data-theme="system">
     <div class="app-shell">
         <header class="dashboard-header">
-            <div>
-                <p class="eyebrow">BusyGraph</p>
+            <div class="masthead-brand">
+                <p class="eyebrow">BusyGraph · Telemetry Notebook</p>
                 <h1>Personal Activity Dashboard</h1>
-                <p class="header-summary" id="rangeSummary">Tracking the last hour across keyboard, mouse, and calls.</p>
             </div>
-            <div class="range-control" role="group" aria-label="Select dashboard range">
-                <button class="range-btn is-active" data-range="1h" aria-pressed="true">1H</button>
-                <button class="range-btn" data-range="24h" aria-pressed="false">24H</button>
-                <button class="range-btn" data-range="7d" aria-pressed="false">7D</button>
-                <button class="range-btn" data-range="30d" aria-pressed="false">30D</button>
-                <button class="range-btn" data-range="1y" aria-pressed="false">1Y</button>
+            <div class="masthead-controls">
+                <div id="machineControl" aria-label="Host telemetry source">
+                    <span class="host-badge"><span class="host-badge-key">Host:</span> <strong id="singleHostName">local</strong></span>
+                </div>
+                <div class="live-badge" id="pollBadge" aria-live="polite">
+                    <span class="live-dot" aria-hidden="true"></span>
+                    <span id="pollStatusText">Syncing…</span>
+                </div>
+                <div class="seg-control" id="themeControl" role="group" aria-label="Color theme">
+                    <button type="button" class="seg-btn is-active" data-theme-opt="system" aria-pressed="true">System</button>
+                    <button type="button" class="seg-btn" data-theme-opt="light" aria-pressed="false">Light</button>
+                    <button type="button" class="seg-btn" data-theme-opt="dark" aria-pressed="false">Dark</button>
+                </div>
             </div>
         </header>
 
         <main>
-        <section class="panel">
-            <div class="panel-header">
-                <div>
-                    <p class="section-kicker">Activity</p>
-                    <h2>Daily Activity Heatmap</h2>
+            <div class="zone-block" aria-label="365-Day Record">
+                <div class="zone-header">
+                    <p class="zone-tag">365-Day Record</p>
+                    <span class="zone-desc">Minute-level timeline &amp; annual consistency · Click any day to inspect</span>
                 </div>
-                <p class="panel-note">Minute-level activity across every day currently recorded by BusyGraph.</p>
-            </div>
-            <div class="canvas-scroll">
-                <canvas id="heatmapCanvas" role="img" aria-label="Daily activity heatmap across recorded days"></canvas>
-            </div>
-        </section>
 
-        <section class="panel">
-            <div class="panel-header">
-                <div>
-                    <p class="section-kicker">Calendar</p>
-                    <h2>Annual Activity Calendar</h2>
-                </div>
-                <p class="panel-note">A compact year view for spotting consistent usage streaks and silent periods.</p>
-            </div>
-            <div class="calendar-shell">
-                <div class="heatmap-days">
-                    <div></div>
-                    <div>Mon</div>
-                    <div></div>
-                    <div>Wed</div>
-                    <div></div>
-                    <div>Fri</div>
-                    <div></div>
-                    <div>Sun</div>
-                </div>
-                <div class="heatmap-content">
-                    <div id="heatmap-months" class="heatmap-months"></div>
-                    <div id="heatmap" class="heatmap-grid"></div>
-                </div>
-            </div>
-        </section>
-
-        <section class="section-block">
-            <div class="section-heading">
-                <div>
-                    <p class="section-kicker">Overview</p>
-                    <h2>Signals at a Glance</h2>
-                </div>
-                <p class="section-note">High-signal summaries for the currently selected range.</p>
-            </div>
-            <div class="stats-grid">
-                <article class="metric-card metric-card--keyboard">
-                    <p class="metric-label">Busiest Hour</p>
-                    <p class="metric-value" id="busiestHour">-</p>
-                    <p class="metric-meta">Most active hour across the selected window.</p>
-                </article>
-                <article class="metric-card metric-card--mouse">
-                    <p class="metric-label">Busiest Day</p>
-                    <p class="metric-value" id="busiestDay">-</p>
-                    <p class="metric-meta">Weekday with the highest tracked activity volume.</p>
-                </article>
-                <article class="metric-card metric-card--call">
-                    <p class="metric-label">Call Minutes / Day</p>
-                    <p class="metric-value" id="avgCallMinutes">-</p>
-                    <p class="metric-meta">Average minutes spent in calls per tracked day.</p>
-                </article>
-            </div>
-        </section>
-
-        <section class="section-block">
-            <div class="section-heading">
-                <div>
-                    <p class="section-kicker">Keyboard</p>
-                    <h2>Typing Profile</h2>
-                </div>
-                <p class="section-note">Totals, cadence, and top key usage for the active range.</p>
-            </div>
-            <div class="stats-grid">
-                <article class="metric-card metric-card--keyboard">
-                    <p class="metric-label">Total Keystrokes</p>
-                    <p class="metric-value" id="totalKeystrokes">0</p>
-                    <p class="metric-meta">All captured keystrokes in the selected window.</p>
-                </article>
-                <article class="metric-card metric-card--keyboard">
-                    <p class="metric-label">Peak Minute</p>
-                    <p class="metric-value" id="kpmMax">0</p>
-                    <p class="metric-meta"><span id="kpmAvg">0</span> average keystrokes per minute.</p>
-                </article>
-                <article class="metric-card metric-card--keyboard">
-                    <p class="metric-label">Chars / Backspace</p>
-                    <p class="metric-value" id="charsPerBackspace">-</p>
-                    <p class="metric-meta">Higher values indicate longer uninterrupted typing runs.</p>
-                </article>
-            </div>
-            <div class="chart-grid chart-grid--offset">
-                <article class="chart-panel chart-panel--keyboard">
-                    <div class="chart-header">
-                        <h3>Keystrokes per Minute</h3>
-                        <p class="chart-subtitle">The cadence view changes granularity with the selected range.</p>
-                    </div>
-                    <div class="chart-wrap">
-                        <canvas id="historyChart" role="img" aria-label="Keystrokes per minute history chart"></canvas>
-                    </div>
-                </article>
-                <article class="chart-panel chart-panel--keyboard">
-                    <div class="chart-header">
-                        <h3>Top Keys</h3>
-                        <p class="chart-subtitle">Most-used keys ranked by count in the current selection.</p>
-                    </div>
-                    <div class="chart-wrap">
-                        <canvas id="keysChart" role="img" aria-label="Top keys bar chart"></canvas>
-                    </div>
-                </article>
-            </div>
-        </section>
-
-        <section class="section-block">
-            <div class="section-heading">
-                <div>
-                    <p class="section-kicker">Mouse</p>
-                    <h2>Pointer Activity</h2>
-                </div>
-                <p class="section-note">Travel, clicks, and scroll volume presented as a compact summary.</p>
-            </div>
-            <div class="stats-grid">
-                <article class="metric-card metric-card--mouse">
-                    <p class="metric-label">Distance Travelled</p>
-                    <p class="metric-value" id="mouseDist">0m</p>
-                    <p class="metric-meta">Estimated physical distance based on display pixel density.</p>
-                </article>
-                <article class="metric-card metric-card--mouse">
-                    <p class="metric-label">Clicks</p>
-                    <p class="metric-value"><span id="clicksLeft">0</span> / <span id="clicksRight">0</span></p>
-                    <p class="metric-meta">Left and right click totals shown side by side.</p>
-                </article>
-                <article class="metric-card metric-card--mouse">
-                    <p class="metric-label">Pages Scrolled</p>
-                    <p class="metric-value" id="scrolls">0</p>
-                    <p class="metric-meta">Approximate page-equivalent scroll distance for the range.</p>
-                </article>
-            </div>
-        </section>
-
-        <section class="section-block">
-            <div class="section-heading">
-                <div>
-                    <p class="section-kicker">Video Calls</p>
-                    <h2>Call Footprint</h2>
-                </div>
-                <div class="call-status">
-                    <span id="callStatus" class="call-indicator" aria-hidden="true"></span>
-                    <span id="callStatusText" class="status-caption">Idle</span>
-                </div>
-            </div>
-            <div class="stats-grid">
-                <article class="metric-card metric-card--call">
-                    <p class="metric-label">Minutes in Calls</p>
-                    <p class="metric-value" id="callMinutes">0</p>
-                    <p class="metric-meta">Total minutes detected as in-call time.</p>
-                </article>
-                <article class="metric-card metric-card--call">
-                    <p class="metric-label">Total Calls</p>
-                    <p class="metric-value" id="callCount">0</p>
-                    <p class="metric-meta">Completed call sessions observed in the selected range.</p>
-                </article>
-                <article class="metric-card metric-card--call">
-                    <p class="metric-label">Camera / Mic Minutes</p>
-                    <p class="metric-value"><span id="cameraMinutes">0</span> / <span id="micMinutes">0</span></p>
-                    <p class="metric-meta">Breakdown of camera-active versus microphone-active minutes.</p>
-                </article>
-            </div>
-            <div class="chart-grid chart-grid--offset">
-                <article class="chart-panel chart-panel--call">
-                    <div class="chart-header">
-                        <h3>Call Time by App</h3>
-                        <p class="chart-subtitle">Minutes grouped by the app BusyGraph detected during calls.</p>
-                    </div>
-                    <div class="chart-wrap chart-wrap--compact">
-                        <canvas id="callAppsChart" role="img" aria-label="Call minutes by application bar chart"></canvas>
-                        <div id="callAppsSpinner" class="chart-spinner is-hidden">
-                            <div class="spinner"></div>
+                <section class="panel">
+                    <div class="panel-header">
+                        <div class="panel-title-group">
+                            <h2>Daily Activity &amp; Call Timeline</h2>
+                        </div>
+                        <div class="panel-controls">
+                            <div class="seg-control" id="heatmapLayerControl" role="group" aria-label="Timeline heatmap layer">
+                                <button type="button" class="seg-btn is-active" data-layer="combined" aria-pressed="true">Combined</button>
+                                <button type="button" class="seg-btn" data-layer="input" aria-pressed="false">Input</button>
+                                <button type="button" class="seg-btn" data-layer="calls" aria-pressed="false">Calls</button>
+                            </div>
+                            <div class="heatmap-legend" aria-label="Heatmap color scale">
+                                <span class="legend-swatch legend-swatch--idle"></span>
+                                <span>Idle</span>
+                                <span class="legend-ramp"></span>
+                                <span id="heatmapLegendPeak">Peak (p95)</span>
+                                <span class="legend-sep">·</span>
+                                <span class="legend-swatch legend-swatch--call"></span>
+                                <span>Call</span>
+                            </div>
                         </div>
                     </div>
-                </article>
-                <article class="chart-panel chart-panel--call">
-                    <div class="chart-header">
-                        <h3>Daily Call Minutes</h3>
-                        <p class="chart-subtitle">Daily totals over the active range for quick call-volume comparison.</p>
+                    <div class="canvas-scroll">
+                        <canvas id="heatmapCanvas" role="img" aria-label="Unified daily timeline heatmap of input activity and video calls" tabindex="0"></canvas>
                     </div>
-                    <div class="chart-wrap chart-wrap--compact">
-                        <canvas id="callDailyChart" role="img" aria-label="Daily call minutes bar chart"></canvas>
-                        <div id="callDailySpinner" class="chart-spinner is-hidden">
-                            <div class="spinner"></div>
+                    <div class="day-inspector" id="dayInspector" hidden>
+                        <div class="inspector-head">
+                            <span class="inspector-badge">Selected Day</span>
+                            <span id="inspectorDate">—</span>
+                        </div>
+                        <div class="inspector-metrics" id="inspectorMetrics"></div>
+                        <button type="button" class="inspector-clear" id="clearDayInspectorBtn">Clear</button>
+                    </div>
+                </section>
+
+                <section class="panel">
+                    <div class="panel-header">
+                        <div class="panel-title-group">
+                            <h2>Annual Activity Calendar</h2>
+                            <span class="calendar-scale-note" id="calendarScaleNote"></span>
+                        </div>
+                        <div class="calendar-legend" aria-label="Calendar activity scale">
+                            <span>Less</span>
+                            <span class="day-cell"></span>
+                            <span class="day-cell l1"></span>
+                            <span class="day-cell l2"></span>
+                            <span class="day-cell l3"></span>
+                            <span class="day-cell l4"></span>
+                            <span>More</span>
                         </div>
                     </div>
-                </article>
+                    <div class="calendar-shell">
+                        <div class="heatmap-days" aria-hidden="true">
+                            <div></div>
+                            <div>Mon</div>
+                            <div></div>
+                            <div>Wed</div>
+                            <div></div>
+                            <div>Fri</div>
+                            <div></div>
+                            <div>Sun</div>
+                        </div>
+                        <div class="heatmap-content">
+                            <div id="heatmap-months" class="heatmap-months" aria-hidden="true"></div>
+                            <div id="heatmap" class="heatmap-grid" role="grid" aria-label="Annual daily keystroke activity calendar"></div>
+                        </div>
+                    </div>
+                </section>
             </div>
-        </section>
 
-        <section class="panel">
-            <div class="panel-header">
-                <div>
-                    <p class="section-kicker">Video Calls</p>
-                    <h2>Call Heatmap</h2>
+            <div class="sticky-toolbar">
+                <div class="window-context">
+                    <span class="zone-tag">Windowed Telemetry</span>
+                    <p class="window-summary" id="rangeSummary">Last 24 hours · 0m active</p>
                 </div>
-                <p class="panel-note">When call activity clusters through the day, aligned to the activity heatmap range.</p>
+                <div class="range-control" role="group" aria-label="Select dashboard range">
+                    <button type="button" class="range-btn" data-range="1h" aria-pressed="false">1H</button>
+                    <button type="button" class="range-btn is-active" data-range="24h" aria-pressed="true">24H</button>
+                    <button type="button" class="range-btn" data-range="7d" aria-pressed="false">7D</button>
+                    <button type="button" class="range-btn" data-range="30d" aria-pressed="false">30D</button>
+                    <button type="button" class="range-btn" data-range="1y" aria-pressed="false">1Y</button>
+                </div>
             </div>
-            <div class="canvas-scroll">
-                <canvas id="callHeatmapCanvas" role="img" aria-label="Daily video call activity heatmap"></canvas>
-            </div>
-        </section>
+
+            <section class="section-block">
+                <div class="section-heading">
+                    <div class="section-title-inline">
+                        <p class="section-kicker">Overview</p>
+                        <h2>Window Summary</h2>
+                    </div>
+                </div>
+                <div class="metric-strip">
+                    <article class="metric-cell">
+                        <p class="metric-label" id="ovLabel1">Active Time</p>
+                        <p class="metric-value" id="ovValue1">0m</p>
+                        <p class="metric-sub" id="ovSub1">0% of 24h window</p>
+                    </article>
+                    <article class="metric-cell">
+                        <p class="metric-label" id="ovLabel2">Busiest Hour</p>
+                        <p class="metric-value" id="ovValue2">—</p>
+                        <p class="metric-sub" id="ovSub2">No activity in window</p>
+                    </article>
+                    <article class="metric-cell">
+                        <p class="metric-label" id="ovLabel3">Call Time</p>
+                        <p class="metric-value" id="ovValue3">0m</p>
+                        <p class="metric-sub" id="ovSub3">0m in calls</p>
+                    </article>
+                </div>
+            </section>
+
+            <section class="section-block">
+                <div class="section-heading">
+                    <div class="section-title-inline">
+                        <p class="section-kicker"><span class="accent-dot accent-dot--keyboard" aria-hidden="true"></span>Keyboard</p>
+                        <h2>Typing Profile</h2>
+                    </div>
+                </div>
+                <div class="metric-strip">
+                    <article class="metric-cell">
+                        <p class="metric-label">Total Keystrokes</p>
+                        <p class="metric-value" id="totalKeystrokes">0</p>
+                        <p class="metric-sub" id="printableSub">0 printable chars</p>
+                    </article>
+                    <article class="metric-cell">
+                        <p class="metric-label">Active KPM</p>
+                        <p class="metric-value" id="activeKpm">0.0</p>
+                        <p class="metric-sub" id="kpmSub">Peak 0 KPM · 0m typing · 0.0 wall KPM</p>
+                    </article>
+                    <article class="metric-cell">
+                        <p class="metric-label">Chars / Backspace</p>
+                        <p class="metric-value" id="charsPerBackspace">—</p>
+                        <p class="metric-sub" id="backspaceSub">0 backspaces</p>
+                    </article>
+                </div>
+                <div class="chart-grid">
+                    <article class="chart-panel">
+                        <div class="chart-header">
+                            <h3 id="historyChartTitle">Keystrokes / Minute</h3>
+                            <span class="chart-unit" id="historyChartUnit">60s buckets</span>
+                        </div>
+                        <div class="chart-wrap">
+                            <canvas id="historyChart" role="img" aria-label="Keystrokes cadence history chart" tabindex="0"></canvas>
+                        </div>
+                    </article>
+                    <article class="chart-panel">
+                        <div class="chart-header">
+                            <h3>Top Keys</h3>
+                            <div class="seg-control" id="keyFilterControl" role="group" aria-label="Filter top keys">
+                                <button type="button" class="seg-btn is-active" data-key-filter="all" aria-pressed="true">All</button>
+                                <button type="button" class="seg-btn" data-key-filter="printable" aria-pressed="false">Printable</button>
+                                <button type="button" class="seg-btn" data-key-filter="special" aria-pressed="false">Special</button>
+                            </div>
+                        </div>
+                        <div class="chart-wrap">
+                            <canvas id="keysChart" role="img" aria-label="Top keys frequency bar chart" tabindex="0"></canvas>
+                        </div>
+                    </article>
+                </div>
+            </section>
+
+            <section class="section-block">
+                <div class="section-heading">
+                    <div class="section-title-inline">
+                        <p class="section-kicker"><span class="accent-dot accent-dot--mouse" aria-hidden="true"></span>Mouse</p>
+                        <h2>Pointer Activity</h2>
+                    </div>
+                </div>
+                <div class="metric-strip">
+                    <article class="metric-cell">
+                        <p class="metric-label">Distance Travelled</p>
+                        <p class="metric-value" id="mouseDist">0 m</p>
+                        <p class="metric-sub" id="mouseDistSub">0 px @ 96 DPI</p>
+                    </article>
+                    <article class="metric-cell">
+                        <p class="metric-label">Clicks</p>
+                        <p class="metric-value" id="clicksTotal">0</p>
+                        <p class="metric-sub" id="clicksSub">0 L · 0 R</p>
+                    </article>
+                    <article class="metric-cell">
+                        <p class="metric-label">Pages Scrolled</p>
+                        <p class="metric-value" id="scrolls">0</p>
+                        <p class="metric-sub" id="scrollsSub">0 scroll units</p>
+                    </article>
+                </div>
+                <article class="chart-panel chart-single">
+                    <div class="chart-header">
+                        <h3 id="mouseChartTitle">Pointer Distance / Minute</h3>
+                        <span class="chart-unit" id="mouseChartUnit">Meters @ 96 DPI</span>
+                    </div>
+                    <div class="chart-wrap chart-wrap--compact">
+                        <canvas id="mouseChart" role="img" aria-label="Pointer distance history chart" tabindex="0"></canvas>
+                    </div>
+                </article>
+            </section>
+
+            <section class="section-block">
+                <div class="section-heading">
+                    <div class="section-title-inline">
+                        <p class="section-kicker"><span class="accent-dot accent-dot--call" aria-hidden="true"></span>Video Calls</p>
+                        <h2>Call Footprint</h2>
+                    </div>
+                    <div class="call-status">
+                        <span id="callStatus" class="call-indicator" aria-hidden="true"></span>
+                        <span id="callStatusText" class="status-caption">Idle</span>
+                    </div>
+                </div>
+                <div class="metric-strip">
+                    <article class="metric-cell">
+                        <p class="metric-label">Time in Calls</p>
+                        <p class="metric-value" id="callMinutes">0m</p>
+                        <p class="metric-sub" id="callMinutesSub">0 min detected</p>
+                    </article>
+                    <article class="metric-cell">
+                        <p class="metric-label">Total Calls</p>
+                        <p class="metric-value" id="callCount">0</p>
+                        <p class="metric-sub" id="callCountSub">No completed sessions</p>
+                    </article>
+                    <article class="metric-cell">
+                        <p class="metric-label">Camera / Mic Time</p>
+                        <p class="metric-value" id="camMicTime">0m / 0m</p>
+                        <p class="metric-sub" id="camMicSub">0% camera share</p>
+                    </article>
+                </div>
+                <div class="chart-grid">
+                    <article class="chart-panel">
+                        <div class="chart-header">
+                            <h3>Call Time by App</h3>
+                            <span class="chart-unit">Duration</span>
+                        </div>
+                        <div class="chart-wrap chart-wrap--compact">
+                            <canvas id="callAppsChart" role="img" aria-label="Call time by application bar chart" tabindex="0"></canvas>
+                            <div id="callAppsSpinner" class="chart-spinner is-hidden">
+                                <div class="spinner"></div>
+                            </div>
+                        </div>
+                    </article>
+                    <article class="chart-panel">
+                        <div class="chart-header">
+                            <h3 id="callTimelineTitle">Hourly Call Minutes</h3>
+                            <span class="chart-unit" id="callTimelineUnit">60m buckets</span>
+                        </div>
+                        <div class="chart-wrap chart-wrap--compact">
+                            <canvas id="callDailyChart" role="img" aria-label="Call minutes timeline bar chart" tabindex="0"></canvas>
+                            <div id="callDailySpinner" class="chart-spinner is-hidden">
+                                <div class="spinner"></div>
+                            </div>
+                        </div>
+                    </article>
+                </div>
+            </section>
         </main>
     </div>
 
+    <div id="floatingTooltip" class="floating-tooltip" role="tooltip" hidden></div>
+
     <script>
-        const RANGE_LABELS = {
-            '1h': 'last hour',
-            '24h': 'last 24 hours',
-            '7d': 'last 7 days',
-            '30d': 'last 30 days',
-            '1y': 'last year',
+        const THEME_STORAGE_KEY = 'busygraph-theme';
+        const METERS_PER_PIXEL = 0.0254 / 96;
+
+        const RANGE_META = {
+            '1h': { label: 'Last hour', minutes: 60, days: 1, spanDays: 1, bucketSec: 60 },
+            '24h': { label: 'Last 24 hours', minutes: 1440, days: 1, spanDays: 2, bucketSec: 60 },
+            '7d': { label: 'Last 7 days', minutes: 10080, days: 7, spanDays: 7, bucketSec: 3600 },
+            '30d': { label: 'Last 30 days', minutes: 43200, days: 30, spanDays: 30, bucketSec: 3600 },
+            '1y': { label: 'Last year', minutes: 525600, days: 365, spanDays: 365, bucketSec: 86400 },
         };
 
+        const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+        let currentRange = '24h';
+        let selectedMachine = 'all';
+        let currentTheme = 'system';
+        let heatmapLayer = 'combined';
+        let keyFilter = 'all';
+        let selectedDayKey = null;
+
+        let lastMachineSignature = '';
+        let lastStatsData = null;
+        let lastVCStats = null;
+        let cachedCalendarMap = {};
+        let cachedHeatmapPoints = [];
+        let cachedCallHeatmapPoints = [];
+
+        let requestGeneration = 0;
+        let statsAbortController = null;
+        let vcStatsAbortController = null;
+        let heatmapAbortController = null;
+        let resizeRedrawTimer = null;
+        let didInitialHeatmapScroll = false;
+        let didInitialCalendarScroll = false;
+
         const rangeButtons = Array.from(document.querySelectorAll('.range-btn'));
-        const rangeSummary = document.getElementById('rangeSummary');
+        const themeButtons = Array.from(document.querySelectorAll('[data-theme-opt]'));
+        const layerButtons = Array.from(document.querySelectorAll('[data-layer]'));
+        const keyFilterButtons = Array.from(document.querySelectorAll('[data-key-filter]'));
+        const rangeSummaryEl = document.getElementById('rangeSummary');
+        const pollBadgeEl = document.getElementById('pollBadge');
+        const pollStatusTextEl = document.getElementById('pollStatusText');
+        const machineControlEl = document.getElementById('machineControl');
+        const floatingTooltipEl = document.getElementById('floatingTooltip');
         const activityCanvas = document.getElementById('heatmapCanvas');
-        const callHeatmapCanvas = document.getElementById('callHeatmapCanvas');
+
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatDuration(minutes) {
+            const num = Number(minutes);
+            if (!Number.isFinite(num) || num <= 0) return '0m';
+            if (num < 1) {
+                const tenths = Number(num.toFixed(1));
+                return tenths > 0 ? `${tenths}m` : '<1m';
+            }
+            const rounded = Math.round(num);
+            if (rounded < 60) {
+                return `${rounded}m`;
+            }
+            const h = Math.floor(rounded / 60);
+            const m = rounded % 60;
+            return `${h}h ${String(m).padStart(2, '0')}m`;
+        }
+
+        function pxToMeters(px) {
+            const n = Number(px);
+            return Number.isFinite(n) && n > 0 ? n * METERS_PER_PIXEL : 0;
+        }
+
+        function formatMeters(meters, compact = false) {
+            const m = Number(meters);
+            if (!Number.isFinite(m) || m <= 0) return compact ? '0m' : '0 m';
+            if (m >= 1000) {
+                const km = m / 1000;
+                const formatted = km >= 10 ? km.toFixed(1) : km.toFixed(2);
+                return compact ? `${parseFloat(formatted)}km` : `${formatted} km`;
+            }
+            if (m >= 10) {
+                const formatted = m.toFixed(1);
+                return compact ? `${parseFloat(formatted)}m` : `${formatted} m`;
+            }
+            const formatted = m.toFixed(2);
+            return compact ? `${parseFloat(formatted)}m` : `${formatted} m`;
+        }
+
+        function formatDistanceFromPx(px, compact = false) {
+            return formatMeters(pxToMeters(px), compact);
+        }
+
+        function formatHour(hour) {
+            const h = ((hour % 24) + 24) % 24;
+            const suffix = h >= 12 ? 'PM' : 'AM';
+            const normalized = h % 12 === 0 ? 12 : h % 12;
+            return `${normalized} ${suffix}`;
+        }
+
+        function formatMinuteOfDay(minuteOfDay) {
+            const mTotal = Math.max(0, Math.min(1439, Math.floor(minuteOfDay)));
+            const h = Math.floor(mTotal / 60);
+            const m = mTotal % 60;
+            const suffix = h >= 12 ? 'PM' : 'AM';
+            const h12 = h % 12 === 0 ? 12 : h % 12;
+            return `${h12}:${String(m).padStart(2, '0')} ${suffix}`;
+        }
+
+        function isSpecialKey(rawKey) {
+            const k = String(rawKey ?? '');
+            if (k === ' ') return true;
+            return k.length >= 3 && k.startsWith('[') && k.endsWith(']');
+        }
+
+        function formatKeyLabel(rawKey) {
+            const raw = String(rawKey ?? '');
+            if (raw === ' ') return 'Space';
+            const upper = raw.toUpperCase();
+            switch (upper) {
+                case '[SPACE]': return 'Space';
+                case '[BACKSPACE]': return '⌫ Backspace';
+                case '[ENTER]':
+                case '[RETURN]':
+                case '[KPENTER]': return '↵ Enter';
+                case '[TAB]': return '⇥ Tab';
+                case '[SHIFT]':
+                case '[LSHIFT]':
+                case '[RSHIFT]': return '⇧ Shift';
+                case '[CTRL]':
+                case '[CONTROL]':
+                case '[LCTRL]':
+                case '[RCTRL]': return 'Ctrl';
+                case '[ALT]':
+                case '[OPTION]':
+                case '[LALT]':
+                case '[RALT]': return 'Alt';
+                case '[META]':
+                case '[SUPER]':
+                case '[CMD]':
+                case '[COMMAND]': return '⌘ Meta';
+                case '[ESC]':
+                case '[ESCAPE]': return 'Esc';
+                case '[UP]': return '↑';
+                case '[DOWN]': return '↓';
+                case '[LEFT]': return '←';
+                case '[RIGHT]': return '→';
+                case '[CAPS_LOCK]':
+                case '[CAPSLOCK]': return '⇪ Caps';
+                case '[DELETE]': return '⌦ Delete';
+                case '[INSERT]': return 'Ins';
+                case '[HOME]': return 'Home';
+                case '[END]': return 'End';
+                case '[PAGEUP]':
+                case '[PAGE_UP]': return 'PgUp';
+                case '[PAGEDOWN]':
+                case '[PAGE_DOWN]': return 'PgDn';
+            }
+            const fnMatch = /^\[F(\d+)\]$/i.exec(raw);
+            if (fnMatch) {
+                return `F${fnMatch[1]}`;
+            }
+            if (raw.length >= 3 && raw.startsWith('[') && raw.endsWith(']')) {
+                return raw
+                    .slice(1, -1)
+                    .split('_')
+                    .map((part) => part ? part.charAt(0).toUpperCase() + part.slice(1).toLowerCase() : '')
+                    .join(' ');
+            }
+            return raw;
+        }
+
+        function computePercentile(positiveValues, p) {
+            if (!positiveValues || positiveValues.length === 0) return 0;
+            const sorted = positiveValues.slice().sort((a, b) => a - b);
+            const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor(sorted.length * p)));
+            return sorted[idx];
+        }
 
         function themePalette() {
-            const css = getComputedStyle(document.documentElement);
+            const css = getComputedStyle(document.body);
             return {
                 panel: css.getPropertyValue('--panel').trim(),
+                panelSubtle: css.getPropertyValue('--panel-subtle').trim(),
                 panelStrong: css.getPropertyValue('--panel-strong').trim(),
                 border: css.getPropertyValue('--border').trim(),
+                borderStrong: css.getPropertyValue('--border-strong').trim(),
                 text: css.getPropertyValue('--text').trim(),
                 muted: css.getPropertyValue('--muted').trim(),
                 subtle: css.getPropertyValue('--subtle').trim(),
@@ -795,11 +1420,11 @@
         }
 
         function hexToRgb(hex) {
-            const raw = hex.replace('#', '').trim();
+            const raw = String(hex || '#000000').replace('#', '').trim();
             const full = raw.length === 3
-                ? raw.split('').map(ch => ch + ch).join('')
+                ? raw.split('').map((ch) => ch + ch).join('')
                 : raw;
-            const intVal = parseInt(full, 16);
+            const intVal = parseInt(full, 16) || 0;
             return {
                 r: (intVal >> 16) & 255,
                 g: (intVal >> 8) & 255,
@@ -810,79 +1435,240 @@
         function mixHexColors(startHex, endHex, amount) {
             const start = hexToRgb(startHex);
             const end = hexToRgb(endHex);
-            const clamp = Math.max(0, Math.min(amount, 1));
-            const r = Math.round(start.r + (end.r - start.r) * clamp);
-            const g = Math.round(start.g + (end.g - start.g) * clamp);
-            const b = Math.round(start.b + (end.b - start.b) * clamp);
+            const t = Math.max(0, Math.min(amount, 1));
+            const r = Math.round(start.r + (end.r - start.r) * t);
+            const g = Math.round(start.g + (end.g - start.g) * t);
+            const b = Math.round(start.b + (end.b - start.b) * t);
             return `rgb(${r}, ${g}, ${b})`;
         }
 
-        function cartesianScales(beginAtZero = true) {
+        /* Theme Management */
+        function normalizeTheme(val) {
+            return val === 'light' || val === 'dark' || val === 'system' ? val : 'system';
+        }
+
+        function readStoredTheme() {
+            try {
+                const raw = localStorage.getItem(THEME_STORAGE_KEY);
+                if (raw) return normalizeTheme(raw);
+            } catch (_e) {
+                /* ignore storage errors */
+            }
+            return normalizeTheme(document.body.dataset.theme);
+        }
+
+        function applyTheme(theme, persist = false) {
+            currentTheme = normalizeTheme(theme);
+            document.body.dataset.theme = currentTheme;
+            document.documentElement.dataset.theme = currentTheme;
+            themeButtons.forEach((btn) => {
+                const active = btn.dataset.themeOpt === currentTheme;
+                btn.classList.toggle('is-active', active);
+                btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+            if (persist) {
+                try {
+                    localStorage.setItem(THEME_STORAGE_KEY, currentTheme);
+                } catch (_e) {
+                    /* ignore storage errors */
+                }
+            }
+            refreshThemeDependentVisuals();
+        }
+
+        /* Poll Status Management */
+        function setPollLive() {
+            pollBadgeEl.classList.remove('is-offline');
+            pollBadgeEl.classList.add('is-live');
+            const stamp = new Date().toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit',
+            });
+            pollStatusTextEl.textContent = `Live · ${stamp}`;
+        }
+
+        function setPollOffline() {
+            pollBadgeEl.classList.remove('is-live');
+            pollBadgeEl.classList.add('is-offline');
+            pollStatusTextEl.textContent = 'Offline · Retrying';
+        }
+
+        /* Multi-Machine Federation Control */
+        function setMachine(machine) {
+            const next = machine || 'all';
+            if (next === selectedMachine) return;
+            selectedMachine = next;
+            requestGeneration += 1;
+            if (statsAbortController) statsAbortController.abort();
+            if (vcStatsAbortController) vcStatsAbortController.abort();
+            if (heatmapAbortController) heatmapAbortController.abort();
+            syncMachineButtonsActive();
+            updateWindowSummary();
+            fetchStats();
+            fetchVideoCallStats(true);
+            refreshHeatmaps();
+        }
+
+        function syncMachineButtonsActive() {
+            const buttons = machineControlEl.querySelectorAll('[data-machine]');
+            buttons.forEach((btn) => {
+                const active = btn.dataset.machine === selectedMachine;
+                btn.classList.toggle('is-active', active);
+                btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+        }
+
+        function syncMachineControl(machinesRaw, localMachineRaw, backendSelected) {
+            const localHost = String(localMachineRaw || '').trim();
+            const list = Array.isArray(machinesRaw)
+                ? machinesRaw.map((m) => String(m || '').trim()).filter(Boolean)
+                : [];
+            if (list.length === 0 && localHost) {
+                list.push(localHost);
+            }
+
+            if (backendSelected && (backendSelected === 'all' || list.includes(backendSelected))) {
+                selectedMachine = backendSelected;
+            } else if (selectedMachine !== 'all' && list.length > 0 && !list.includes(selectedMachine)) {
+                selectedMachine = 'all';
+            }
+
+            const sig = `${list.length <= 1 ? 'single' : 'multi'}:${localHost}:${list.join(',')}`;
+            if (sig === lastMachineSignature) {
+                syncMachineButtonsActive();
+                return;
+            }
+            lastMachineSignature = sig;
+
+            if (list.length <= 1) {
+                const hostLabel = list[0] || localHost || 'local';
+                machineControlEl.innerHTML =
+                    `<span class="host-badge"><span class="host-badge-key">Host:</span> <strong>${escapeHtml(hostLabel)}</strong></span>`;
+                return;
+            }
+
+            const group = document.createElement('div');
+            group.className = 'seg-control';
+            group.setAttribute('role', 'group');
+            group.setAttribute('aria-label', 'Filter by host machine');
+
+            const allBtn = document.createElement('button');
+            allBtn.type = 'button';
+            allBtn.className = 'seg-btn';
+            allBtn.dataset.machine = 'all';
+            allBtn.textContent = `All Hosts (${list.length})`;
+            allBtn.addEventListener('click', () => setMachine('all'));
+            group.appendChild(allBtn);
+
+            list.forEach((host) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'seg-btn';
+                btn.dataset.machine = host;
+                btn.textContent = host;
+                btn.addEventListener('click', () => setMachine(host));
+                group.appendChild(btn);
+            });
+
+            machineControlEl.replaceChildren(group);
+            syncMachineButtonsActive();
+        }
+
+        /* Floating Tooltip Helpers */
+        function showFloatingTooltip(htmlContent, clientX, clientY) {
+            floatingTooltipEl.innerHTML = htmlContent;
+            floatingTooltipEl.hidden = false;
+            const rect = floatingTooltipEl.getBoundingClientRect();
+            const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+            const vh = window.innerHeight || document.documentElement.clientHeight || 768;
+            let left = clientX - rect.width / 2;
+            left = Math.max(8, Math.min(vw - rect.width - 8, left));
+            let top = clientY - rect.height - 14;
+            if (top < 8) {
+                top = Math.min(vh - rect.height - 8, clientY + 16);
+            }
+            floatingTooltipEl.style.left = `${Math.round(left)}px`;
+            floatingTooltipEl.style.top = `${Math.round(top)}px`;
+        }
+
+        function hideFloatingTooltip() {
+            floatingTooltipEl.hidden = true;
+        }
+
+        /* Chart Configuration Builders */
+        function resolveBucketSeconds(statsObj) {
+            const explicit = statsObj && Number(statsObj.history_bucket_seconds);
+            if (explicit === 60 || explicit === 3600 || explicit === 86400) {
+                return explicit;
+            }
+            return (RANGE_META[currentRange] || RANGE_META['24h']).bucketSec;
+        }
+
+        function bucketUnitNoun(bucketSec) {
+            if (bucketSec >= 86400) return { title: 'Day', short: 'day', badge: 'Daily buckets' };
+            if (bucketSec >= 3600) return { title: 'Hour', short: 'hr', badge: 'Hourly buckets' };
+            return { title: 'Minute', short: 'min', badge: '60s buckets' };
+        }
+
+        function cartesianScales(opts = {}) {
             const palette = themePalette();
             return {
                 x: {
                     beginAtZero: true,
-                    ticks: { color: palette.subtle, maxRotation: 0 },
+                    ticks: {
+                        color: palette.subtle,
+                        maxTicksLimit: opts.xMaxTicks || 0,
+                        callback: opts.xTickCallback || null,
+                    },
                     grid: { color: palette.grid },
                     border: { color: palette.grid },
                 },
                 y: {
-                    beginAtZero: beginAtZero,
-                    ticks: { color: palette.subtle },
+                    beginAtZero: opts.beginAtZero !== false,
+                    ticks: {
+                        color: palette.subtle,
+                        callback: opts.yTickCallback || null,
+                    },
                     grid: { color: palette.grid },
                     border: { color: palette.grid },
-                }
-            };
-        }
-
-        function chartPlugins() {
-            const palette = themePalette();
-            return {
-                legend: { display: false },
-                tooltip: {
-                    backgroundColor: palette.panelStrong,
-                    titleColor: palette.text,
-                    bodyColor: palette.muted,
-                    borderColor: palette.border,
-                    borderWidth: 1,
-                    displayColors: false,
-                    padding: 10,
                 },
             };
         }
 
-        function applyChartTheme(chart, kind) {
+        function chartPlugins(opts = {}) {
             const palette = themePalette();
-            chart.options.plugins = chartPlugins();
-            chart.options.scales = cartesianScales(kind !== 'keys');
-
-            if (kind === 'history') {
-                const isLine = chart.config.type === 'line';
-                chart.data.datasets[0].borderColor = palette.keyboard;
-                chart.data.datasets[0].backgroundColor = isLine ? palette.keyboardFill : palette.keyboard;
-            } else if (kind === 'keys') {
-                chart.data.datasets[0].backgroundColor = palette.keyboard;
-            } else if (kind === 'callApps') {
-                chart.data.datasets[0].backgroundColor = palette.call;
-            } else if (kind === 'callDaily') {
-                chart.data.datasets[0].backgroundColor = palette.callFill;
-                chart.data.datasets[0].borderColor = palette.call;
-                chart.data.datasets[0].borderWidth = 1;
-            }
-
-            chart.update('none');
+            return {
+                legend: { display: false },
+                emptyText: opts.emptyText || '',
+                tooltip: {
+                    backgroundColor: palette.panelStrong,
+                    titleColor: palette.text,
+                    bodyColor: palette.muted,
+                    borderColor: palette.borderStrong,
+                    borderWidth: 1,
+                    displayColors: false,
+                    padding: 9,
+                    formatValue: opts.formatValue || null,
+                },
+            };
         }
 
-        function getHistoryChartType(range) {
+        function getTimeSeriesChartType(range) {
             return range === '1h' ? 'line' : 'bar';
         }
 
         const ctxHistory = document.getElementById('historyChart').getContext('2d');
         const ctxKeys = document.getElementById('keysChart').getContext('2d');
+        const ctxMouse = document.getElementById('mouseChart').getContext('2d');
         const ctxCallApps = document.getElementById('callAppsChart').getContext('2d');
         const ctxCallDaily = document.getElementById('callDailyChart').getContext('2d');
 
+        let currentBucketSec = 60;
+        let currentSeriesType = getTimeSeriesChartType(currentRange);
+
         function createHistoryChart(type) {
+            const palette = themePalette();
             const isLine = type === 'line';
             return new Chart(ctxHistory, {
                 type: type,
@@ -891,54 +1677,86 @@
                     datasets: [{
                         label: 'Keystrokes',
                         data: [],
-                        borderColor: themePalette().keyboard,
-                        backgroundColor: isLine ? themePalette().keyboardFill : themePalette().keyboard,
+                        borderColor: palette.keyboard,
+                        backgroundColor: isLine ? palette.keyboardFill : palette.keyboard,
                         fill: isLine,
-                        tension: 0.28,
+                        tension: 0.26,
                         borderWidth: 2,
-                        pointRadius: isLine ? 0 : 2,
+                        pointRadius: 0,
                         pointHoverRadius: 4,
-                        borderRadius: isLine ? 0 : 6,
-                    }]
+                        borderRadius: isLine ? 0 : 3,
+                    }],
                 },
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
-                    plugins: chartPlugins(),
+                    plugins: chartPlugins({
+                        emptyText: 'No keystrokes recorded in this window',
+                        formatValue: (val) => `${Math.round(val).toLocaleString()} keys / ${bucketUnitNoun(currentBucketSec).short}`,
+                    }),
                     scales: cartesianScales(),
-                }
+                },
             });
         }
 
-        let currentRange = '1h';
-        let currentHistoryChartType = getHistoryChartType(currentRange);
-        let historyChart = createHistoryChart(currentHistoryChartType);
-        let heatmapDays = [];
-        let cachedHeatmapPoints = [];
-        let cachedCallHeatmapPoints = [];
-        let rangeGeneration = 0;
-        let statsAbortController = null;
-        let vcStatsAbortController = null;
-        let resizeRedrawTimer = null;
+        function createMouseChart(type) {
+            const palette = themePalette();
+            const isLine = type === 'line';
+            return new Chart(ctxMouse, {
+                type: type,
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: 'Distance',
+                        data: [],
+                        borderColor: palette.mouse,
+                        backgroundColor: isLine ? palette.mouseFill : palette.mouse,
+                        fill: isLine,
+                        tension: 0.26,
+                        borderWidth: 2,
+                        pointRadius: 0,
+                        pointHoverRadius: 4,
+                        borderRadius: isLine ? 0 : 3,
+                    }],
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: chartPlugins({
+                        emptyText: 'No pointer movement recorded in this window',
+                        formatValue: (val) => `${formatMeters(val)} / ${bucketUnitNoun(currentBucketSec).short}`,
+                    }),
+                    scales: cartesianScales({
+                        yTickCallback: (val) => formatMeters(val, true),
+                    }),
+                },
+            });
+        }
+
+        let historyChart = createHistoryChart(currentSeriesType);
+        let mouseChart = createMouseChart(currentSeriesType);
 
         const keysChart = new Chart(ctxKeys, {
             type: 'bar',
             data: {
                 labels: [],
                 datasets: [{
-                    label: 'Top Keys',
+                    label: 'Presses',
                     data: [],
                     backgroundColor: themePalette().keyboard,
-                    borderRadius: 6,
-                }]
+                    borderRadius: 4,
+                }],
             },
             options: {
                 indexAxis: 'y',
                 responsive: true,
                 maintainAspectRatio: false,
-                plugins: chartPlugins(),
-                scales: cartesianScales(false),
-            }
+                plugins: chartPlugins({
+                    emptyText: 'No keystrokes in this category for this window',
+                    formatValue: (val) => `${Math.round(val).toLocaleString()} presses`,
+                }),
+                scales: cartesianScales({ beginAtZero: true }),
+            },
         });
 
         const callAppsChart = new Chart(ctxCallApps, {
@@ -946,92 +1764,855 @@
             data: {
                 labels: [],
                 datasets: [{
-                    label: 'Minutes',
+                    label: 'Call Time',
                     data: [],
                     backgroundColor: themePalette().call,
-                    borderRadius: 6,
-                }]
+                    borderRadius: 4,
+                }],
             },
             options: {
                 indexAxis: 'y',
                 responsive: true,
                 maintainAspectRatio: false,
-                plugins: chartPlugins(),
-                scales: cartesianScales(false),
-            }
+                plugins: chartPlugins({
+                    emptyText: 'No calls recorded in this window',
+                    formatValue: (val) => formatDuration(val),
+                }),
+                scales: cartesianScales({
+                    beginAtZero: true,
+                    xTickCallback: (val) => formatDuration(val),
+                }),
+            },
         });
 
+        let currentCallBucketSec = 3600;
         const callDailyChart = new Chart(ctxCallDaily, {
             type: 'bar',
             data: {
                 labels: [],
                 datasets: [{
-                    label: 'Minutes',
+                    label: 'Call Time',
                     data: [],
                     backgroundColor: themePalette().callFill,
                     borderColor: themePalette().call,
-                    borderRadius: 6,
+                    borderRadius: 3,
                     borderWidth: 1,
-                }]
+                }],
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                plugins: chartPlugins(),
-                scales: cartesianScales(),
+                plugins: chartPlugins({
+                    emptyText: 'No calls recorded in this window',
+                    formatValue: (val) => {
+                        const unit = currentCallBucketSec >= 86400 ? 'day' : (currentCallBucketSec >= 3600 ? 'hr' : 'min');
+                        return `${formatDuration(val)} / ${unit}`;
+                    },
+                }),
+                scales: cartesianScales({
+                    yTickCallback: (val) => `${formatNumberCompactMin(val)}m`,
+                }),
+            },
+        });
+
+        function formatNumberCompactMin(val) {
+            if (!Number.isFinite(val)) return '0';
+            if (Math.abs(val - Math.round(val)) < 1e-6) return String(Math.round(val));
+            return parseFloat(val.toFixed(1)).toString();
+        }
+
+        function applyAllChartThemes() {
+            const palette = themePalette();
+            const isLine = currentSeriesType === 'line';
+
+            historyChart.data.datasets[0].borderColor = palette.keyboard;
+            historyChart.data.datasets[0].backgroundColor = isLine ? palette.keyboardFill : palette.keyboard;
+            historyChart.options.plugins = chartPlugins({
+                emptyText: 'No keystrokes recorded in this window',
+                formatValue: (val) => `${Math.round(val).toLocaleString()} keys / ${bucketUnitNoun(currentBucketSec).short}`,
+            });
+            historyChart.options.scales = cartesianScales();
+            historyChart.update('none');
+
+            mouseChart.data.datasets[0].borderColor = palette.mouse;
+            mouseChart.data.datasets[0].backgroundColor = isLine ? palette.mouseFill : palette.mouse;
+            mouseChart.options.plugins = chartPlugins({
+                emptyText: 'No pointer movement recorded in this window',
+                formatValue: (val) => `${formatMeters(val)} / ${bucketUnitNoun(currentBucketSec).short}`,
+            });
+            mouseChart.options.scales = cartesianScales({
+                yTickCallback: (val) => formatMeters(val, true),
+            });
+            mouseChart.update('none');
+
+            keysChart.data.datasets[0].backgroundColor = palette.keyboard;
+            keysChart.options.plugins = chartPlugins({
+                emptyText: 'No keystrokes in this category for this window',
+                formatValue: (val) => `${Math.round(val).toLocaleString()} presses`,
+            });
+            keysChart.options.scales = cartesianScales({ beginAtZero: true });
+            keysChart.update('none');
+
+            callAppsChart.data.datasets[0].backgroundColor = palette.call;
+            callAppsChart.options.plugins = chartPlugins({
+                emptyText: 'No calls recorded in this window',
+                formatValue: (val) => formatDuration(val),
+            });
+            callAppsChart.options.scales = cartesianScales({
+                beginAtZero: true,
+                xTickCallback: (val) => formatDuration(val),
+            });
+            callAppsChart.update('none');
+
+            callDailyChart.data.datasets[0].backgroundColor = palette.callFill;
+            callDailyChart.data.datasets[0].borderColor = palette.call;
+            callDailyChart.options.plugins = chartPlugins({
+                emptyText: 'No calls recorded in this window',
+                formatValue: (val) => {
+                    const unit = currentCallBucketSec >= 86400 ? 'day' : (currentCallBucketSec >= 3600 ? 'hr' : 'min');
+                    return `${formatDuration(val)} / ${unit}`;
+                },
+            });
+            callDailyChart.options.scales = cartesianScales({
+                yTickCallback: (val) => `${formatNumberCompactMin(val)}m`,
+            });
+            callDailyChart.update('none');
+        }
+
+        /* Formatting & Rendering Windowed Telemetry */
+        function formatHistoryBucketLabel(unixSeconds, bucketSec) {
+            const date = new Date(unixSeconds * 1000);
+            if (bucketSec >= 86400) {
+                return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+            }
+            if (bucketSec >= 3600) {
+                if (currentRange === '24h') {
+                    return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                }
+                return date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric' });
+            }
+            return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        }
+
+        function resolveActiveMinutes(data) {
+            if (!data) return 0;
+            if (typeof data.active_minutes === 'number' && data.active_minutes >= 0) {
+                return data.active_minutes;
+            }
+            if (data.kpm && typeof data.kpm.active_minutes === 'number' && data.kpm.active_minutes >= 0) {
+                return data.kpm.active_minutes;
+            }
+            if (Array.isArray(data.history) && resolveBucketSeconds(data) === 60) {
+                return data.history.reduce((acc, pt) => acc + (pt.count > 0 ? 1 : 0), 0);
+            }
+            return 0;
+        }
+
+        function resolveCallMinutes(statsData, vcData) {
+            if (statsData && typeof statsData.call_minutes === 'number' && statsData.call_minutes > 0) {
+                return statsData.call_minutes;
+            }
+            if (vcData && typeof vcData.total_minutes === 'number' && vcData.total_minutes > 0) {
+                return vcData.total_minutes;
+            }
+            if (statsData && typeof statsData.call_minutes === 'number') {
+                return statsData.call_minutes;
+            }
+            return 0;
+        }
+
+        function updateWindowSummary() {
+            const meta = RANGE_META[currentRange] || RANGE_META['24h'];
+            const activeMin = resolveActiveMinutes(lastStatsData);
+            const hostPart = selectedMachine !== 'all' ? ` · ${selectedMachine}` : '';
+            rangeSummaryEl.textContent = `${meta.label} · ${formatDuration(activeMin)} active${hostPart}`;
+        }
+
+        function renderOverview() {
+            const data = lastStatsData;
+            const vc = lastVCStats;
+            const meta = RANGE_META[currentRange] || RANGE_META['24h'];
+            const activeMin = resolveActiveMinutes(data);
+            const callMin = resolveCallMinutes(data, vc);
+            const totalCalls = (vc && typeof vc.total_calls === 'number') ? vc.total_calls : 0;
+
+            const busiestHourStr = (data && typeof data.busiest_hour === 'number' && data.busiest_hour >= 0)
+                ? formatHour(data.busiest_hour)
+                : '';
+            const busiestDayStr = (data && typeof data.busiest_day === 'number' && data.busiest_day >= 0)
+                ? WEEKDAY_NAMES[data.busiest_day] || ''
+                : '';
+
+            document.getElementById('ovLabel1').textContent = 'Active Time';
+            document.getElementById('ovValue1').textContent = formatDuration(activeMin);
+
+            if (currentRange === '1h' || currentRange === '24h') {
+                const pct = meta.minutes > 0 ? Math.min(100, ((activeMin / meta.minutes) * 100)) : 0;
+                const pctLabel = pct > 0 && pct < 1 ? pct.toFixed(1) : String(Math.round(pct));
+                document.getElementById('ovSub1').textContent =
+                    `${pctLabel}% of ${currentRange.toUpperCase()} window · ${activeMin.toLocaleString()}m active`;
+
+                document.getElementById('ovLabel2').textContent = 'Busiest Hour';
+                if (busiestHourStr) {
+                    const nextH = formatHour((data.busiest_hour + 1) % 24);
+                    document.getElementById('ovValue2').textContent = busiestHourStr;
+                    document.getElementById('ovSub2').textContent = `${busiestHourStr}–${nextH} local window`;
+                } else {
+                    document.getElementById('ovValue2').textContent = '—';
+                    document.getElementById('ovSub2').textContent = 'No activity in window';
+                }
+
+                document.getElementById('ovLabel3').textContent = 'Call Time';
+                document.getElementById('ovValue3').textContent = formatDuration(callMin);
+                if (callMin > 0) {
+                    const share = activeMin > 0 ? Math.min(100, Math.round((callMin / activeMin) * 100)) : 100;
+                    const sessionsPart = totalCalls > 0 ? `${totalCalls.toLocaleString()} ${totalCalls === 1 ? 'call' : 'calls'} · ` : '';
+                    document.getElementById('ovSub3').textContent = `${sessionsPart}${share}% of active time`;
+                } else {
+                    document.getElementById('ovSub3').textContent = 'No calls in window';
+                }
+            } else {
+                const avgActivePerDay = meta.days > 0 ? activeMin / meta.days : activeMin;
+                document.getElementById('ovSub1').textContent = `Avg ${formatDuration(avgActivePerDay)} / day`;
+
+                document.getElementById('ovLabel2').textContent = 'Peak Window';
+                if (busiestHourStr && busiestDayStr) {
+                    const shortDay = WEEKDAY_SHORT[data.busiest_day] || busiestDayStr;
+                    document.getElementById('ovValue2').textContent = `${busiestHourStr} · ${shortDay}`;
+                    document.getElementById('ovSub2').textContent = `Peak on ${busiestDayStr}s around ${busiestHourStr}`;
+                } else if (busiestHourStr || busiestDayStr) {
+                    document.getElementById('ovValue2').textContent = busiestHourStr || busiestDayStr;
+                    document.getElementById('ovSub2').textContent = 'Peak local activity period';
+                } else {
+                    document.getElementById('ovValue2').textContent = '—';
+                    document.getElementById('ovSub2').textContent = 'No activity in window';
+                }
+
+                document.getElementById('ovLabel3').textContent = 'Avg Call / Day';
+                const avgCallDay = data && typeof data.avg_call_minutes_per_day === 'number'
+                    ? data.avg_call_minutes_per_day
+                    : 0;
+                document.getElementById('ovValue3').textContent = formatDuration(avgCallDay);
+                document.getElementById('ovSub3').textContent =
+                    callMin > 0 ? `Total ${formatDuration(callMin)} across window` : 'No calls in window';
+            }
+        }
+
+        function renderTopKeys(data) {
+            if (!data) return;
+            let entries = [];
+            if (keyFilter === 'printable') {
+                if (Array.isArray(data.top_char_keys)) {
+                    entries = data.top_char_keys;
+                } else {
+                    entries = (data.top_keys || []).filter((item) => !isSpecialKey(item.key));
+                }
+            } else if (keyFilter === 'special') {
+                if (Array.isArray(data.top_special_keys)) {
+                    entries = data.top_special_keys;
+                } else {
+                    entries = (data.top_keys || []).filter((item) => isSpecialKey(item.key));
+                }
+            } else {
+                entries = data.top_keys || [];
+            }
+
+            keysChart.data.labels = entries.map((item) => formatKeyLabel(item.key));
+            keysChart.data.datasets[0].data = entries.map((item) => item.count);
+            keysChart.update();
+        }
+
+        function updateVideoCallBadge(status) {
+            const indicator = document.getElementById('callStatus');
+            const statusText = document.getElementById('callStatusText');
+            const vc = status || {};
+            const activeApps = [...new Set([...(vc.camera_users || []), ...(vc.microphone_users || [])].filter(Boolean))];
+
+            if (vc.in_call) {
+                indicator.classList.add('active');
+                const mediaFlags = [];
+                if (vc.camera_active) mediaFlags.push('Cam');
+                if (vc.microphone_active) mediaFlags.push('Mic');
+                const appPart = activeApps.length ? activeApps.join(', ') : 'Call active';
+                const mediaPart = mediaFlags.length ? ` · ${mediaFlags.join('+')}` : '';
+                statusText.textContent = `In call · ${appPart}${mediaPart}`;
+            } else {
+                indicator.classList.remove('active');
+                statusText.textContent = 'Idle';
+            }
+        }
+
+        /* Unified Daily Timeline Heatmap + Hover Crosshair + Day Inspector */
+        let heatmapState = null;
+        let heatmapHover = null;
+        const heatmapBufferCanvas = document.createElement('canvas');
+
+        function formatLocalDayKey(date) {
+            return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        }
+
+        function parseLocalDayKey(dayKey) {
+            const [y, m, d] = dayKey.split('-').map(Number);
+            return new Date(y, m - 1, d);
+        }
+
+        function buildTimelineDays(dayKeySet) {
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+
+            const minStart = new Date(today);
+            minStart.setDate(today.getDate() - 29);
+
+            let cursor = new Date(minStart);
+            const sorted = Array.from(dayKeySet).sort();
+            if (sorted.length > 0) {
+                const earliest = parseLocalDayKey(sorted[0]);
+                if (earliest < cursor) {
+                    cursor = earliest;
+                }
+            }
+
+            const days = [];
+            while (cursor <= today) {
+                days.push(formatLocalDayKey(cursor));
+                cursor.setDate(cursor.getDate() + 1);
+            }
+            return days;
+        }
+
+        function buildHeatmapDataModel() {
+            const inputByDay = {};
+            const callByDay = {};
+            const positiveValues = [];
+            const daySet = new Set();
+
+            (cachedHeatmapPoints || []).forEach((pt) => {
+                if (!pt || typeof pt.ts !== 'number') return;
+                const d = new Date(pt.ts * 1000);
+                const dayKey = formatLocalDayKey(d);
+                const min = d.getHours() * 60 + d.getMinutes();
+                daySet.add(dayKey);
+                if (!inputByDay[dayKey]) inputByDay[dayKey] = {};
+                if (!inputByDay[dayKey][min]) {
+                    inputByDay[dayKey][min] = { value: 0, keys: 0, mousePx: 0, hasBreakdown: false };
+                }
+                const cell = inputByDay[dayKey][min];
+                cell.value += Number(pt.value) || 0;
+                if (typeof pt.keys === 'number' || typeof pt.mouse_px === 'number') {
+                    cell.keys += Number(pt.keys) || 0;
+                    cell.mousePx += Number(pt.mouse_px) || 0;
+                    cell.hasBreakdown = true;
+                }
+            });
+
+            Object.keys(inputByDay).forEach((dayKey) => {
+                const row = inputByDay[dayKey];
+                Object.keys(row).forEach((mKey) => {
+                    const v = row[mKey].value;
+                    if (v > 0) positiveValues.push(v);
+                });
+            });
+
+            (cachedCallHeatmapPoints || []).forEach((pt) => {
+                if (!pt || typeof pt.ts !== 'number' || !(pt.value > 0)) return;
+                const d = new Date(pt.ts * 1000);
+                const dayKey = formatLocalDayKey(d);
+                const min = d.getHours() * 60 + d.getMinutes();
+                daySet.add(dayKey);
+                if (!callByDay[dayKey]) callByDay[dayKey] = {};
+                callByDay[dayKey][min] = {
+                    inCall: true,
+                    app: pt.app ? String(pt.app) : (callByDay[dayKey][min] ? callByDay[dayKey][min].app : ''),
+                };
+            });
+
+            const days = buildTimelineDays(daySet);
+            const p95 = computePercentile(positiveValues, 0.95);
+
+            return {
+                days,
+                inputByDay,
+                callByDay,
+                p95,
+                hasAnyData: positiveValues.length > 0 || Object.keys(callByDay).length > 0,
+            };
+        }
+
+        function renderUnifiedHeatmap() {
+            const palette = themePalette();
+            const model = buildHeatmapDataModel();
+            const days = model.days;
+            const numDays = days.length;
+            if (numDays === 0) return;
+
+            const legendPeakEl = document.getElementById('heatmapLegendPeak');
+            legendPeakEl.textContent = model.p95 > 0
+                ? `Peak (p95: ${Math.round(model.p95).toLocaleString()})`
+                : 'Peak (p95)';
+
+            const dpr = window.devicePixelRatio || 1;
+            const marginLeft = 48;
+            const marginRight = 10;
+            const marginTop = 10;
+            const marginBottom = 28;
+
+            const containerWidth = activityCanvas.parentElement ? activityCanvas.parentElement.clientWidth : 800;
+            const minGridW = Math.min(numDays * 3, 540);
+            const gridW = Math.max(containerWidth - marginLeft - marginRight, minGridW, numDays);
+            const gridH = 264;
+            const cssW = gridW + marginLeft + marginRight;
+            const cssH = gridH + marginTop + marginBottom;
+
+            const pixelW = Math.round(cssW * dpr);
+            const pixelH = Math.round(cssH * dpr);
+
+            if (activityCanvas.width !== pixelW) activityCanvas.width = pixelW;
+            if (activityCanvas.height !== pixelH) activityCanvas.height = pixelH;
+            activityCanvas.style.width = `${cssW}px`;
+            activityCanvas.style.height = `${cssH}px`;
+
+            heatmapBufferCanvas.width = pixelW;
+            heatmapBufferCanvas.height = pixelH;
+
+            const bctx = heatmapBufferCanvas.getContext('2d');
+            bctx.setTransform(1, 0, 0, 1, 0, 0);
+            bctx.scale(dpr, dpr);
+
+            bctx.fillStyle = palette.panel;
+            bctx.fillRect(0, 0, cssW, cssH);
+            bctx.fillStyle = palette.panelStrong;
+            bctx.fillRect(marginLeft, marginTop, gridW, gridH);
+
+            const pxPerDay = gridW / numDays;
+            const pxPerMinute = gridH / 1440;
+
+            // Weekend shading
+            bctx.fillStyle = palette.weekendTint;
+            for (let i = 0; i < numDays; i++) {
+                const date = parseLocalDayKey(days[i]);
+                const dow = date.getDay();
+                if (dow === 0 || dow === 6) {
+                    const x = marginLeft + i * pxPerDay;
+                    bctx.fillRect(x, marginTop, Math.max(Math.ceil(pxPerDay), 1), gridH);
+                }
+            }
+
+            // 3-hour horizontal guide hairlines
+            bctx.strokeStyle = palette.grid;
+            bctx.lineWidth = 1;
+            for (let hour = 3; hour < 24; hour += 3) {
+                const y = Math.round(marginTop + hour * 60 * pxPerMinute) + 0.5;
+                bctx.beginPath();
+                bctx.moveTo(marginLeft, y);
+                bctx.lineTo(marginLeft + gridW, y);
+                bctx.stroke();
+            }
+
+            const showInput = heatmapLayer === 'combined' || heatmapLayer === 'input';
+            const showCalls = heatmapLayer === 'combined' || heatmapLayer === 'calls';
+            const normDenom = model.p95 > 0 ? model.p95 : 1;
+            const cellW = Math.max(pxPerDay - (pxPerDay > 5 ? 0.6 : 0), 1);
+            const minPxH = Math.max(pxPerMinute, 1.15);
+
+            // Render input activity sorted ascending so peak minutes win on sub-pixel rows
+            if (showInput && model.p95 > 0) {
+                for (let i = 0; i < numDays; i++) {
+                    const row = model.inputByDay[days[i]];
+                    if (!row) continue;
+                    const x = marginLeft + i * pxPerDay;
+                    const entries = Object.keys(row)
+                        .map((m) => ({ minute: parseInt(m, 10), val: row[m].value }))
+                        .filter((e) => e.val > 0)
+                        .sort((a, b) => a.val - b.val);
+
+                    for (let k = 0; k < entries.length; k++) {
+                        const intensity = Math.sqrt(Math.min(entries[k].val / normDenom, 1));
+                        bctx.fillStyle = mixHexColors(palette.activityHeatLow, palette.activityHeatHigh, intensity);
+                        const y = marginTop + entries[k].minute * pxPerMinute;
+                        bctx.fillRect(x, y, cellW, minPxH);
+                    }
+                }
+            }
+
+            // Render call minutes in --accent-call
+            if (showCalls) {
+                bctx.fillStyle = palette.call;
+                const callPxH = Math.max(pxPerMinute, 1.35);
+                for (let i = 0; i < numDays; i++) {
+                    const row = model.callByDay[days[i]];
+                    if (!row) continue;
+                    const x = marginLeft + i * pxPerDay;
+                    const minutes = Object.keys(row);
+                    for (let k = 0; k < minutes.length; k++) {
+                        const m = parseInt(minutes[k], 10);
+                        const y = marginTop + m * pxPerMinute;
+                        bctx.fillRect(x, y, cellW, callPxH);
+                    }
+                }
+            }
+
+            // Empty state overlay when zero recorded timeline data
+            if (!model.hasAnyData) {
+                bctx.font = '500 12px "Avenir Next", "IBM Plex Sans", sans-serif';
+                bctx.fillStyle = palette.subtle;
+                bctx.textAlign = 'center';
+                bctx.textBaseline = 'middle';
+                bctx.fillText('No timeline activity recorded yet', marginLeft + gridW / 2, marginTop + gridH / 2);
+            }
+
+            // Selected Day highlight outline
+            if (selectedDayKey) {
+                const selIdx = days.indexOf(selectedDayKey);
+                if (selIdx >= 0) {
+                    const sx = marginLeft + selIdx * pxPerDay;
+                    bctx.save();
+                    bctx.strokeStyle = palette.call;
+                    bctx.lineWidth = 1.5;
+                    bctx.strokeRect(sx + 0.5, marginTop + 0.5, Math.max(pxPerDay - 1, 1.5), gridH - 1);
+                    bctx.restore();
+                }
+            }
+
+            // Frame border
+            bctx.strokeStyle = palette.borderStrong;
+            bctx.lineWidth = 1;
+            bctx.strokeRect(marginLeft + 0.5, marginTop + 0.5, gridW - 1, gridH - 1);
+
+            // Active Range Span highlight along bottom axis
+            const spanDays = (RANGE_META[currentRange] || RANGE_META['24h']).spanDays;
+            const spanStartIdx = Math.max(0, numDays - spanDays);
+            const spanX = marginLeft + spanStartIdx * pxPerDay;
+            const spanW = Math.max(4, (numDays - spanStartIdx) * pxPerDay);
+            bctx.fillStyle = palette.keyboard;
+            bctx.fillRect(spanX, marginTop + gridH + 2, spanW, 2.5);
+
+            // Y-axis hour ticks
+            bctx.fillStyle = palette.subtle;
+            bctx.font = '11px "Avenir Next", "IBM Plex Sans", sans-serif';
+            bctx.textAlign = 'right';
+            bctx.textBaseline = 'middle';
+            for (let hour = 0; hour <= 24; hour += 3) {
+                const y = marginTop + hour * 60 * pxPerMinute;
+                bctx.fillText(formatHour(hour === 24 ? 0 : hour), marginLeft - 6, y);
+            }
+
+            // X-axis date ticks
+            bctx.textAlign = 'center';
+            bctx.textBaseline = 'top';
+            const maxLabels = Math.max(1, Math.min(numDays, Math.floor(gridW / 68)));
+            const step = Math.max(1, Math.ceil(numDays / maxLabels));
+            let lastLabelRight = -Infinity;
+            for (let i = 0; i < numDays; i += step) {
+                const x = marginLeft + (i + 0.5) * pxPerDay;
+                const date = parseLocalDayKey(days[i]);
+                const lbl = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+                const halfW = bctx.measureText(lbl).width / 2;
+                if (x - halfW < lastLabelRight + 8) continue;
+                lastLabelRight = x + halfW;
+                bctx.fillStyle = i >= spanStartIdx ? palette.text : palette.subtle;
+                bctx.fillText(lbl, Math.max(marginLeft + halfW, Math.min(marginLeft + gridW - halfW, x)), marginTop + gridH + 8);
+            }
+
+            heatmapState = {
+                model,
+                dpr,
+                cssW,
+                cssH,
+                marginLeft,
+                marginTop,
+                gridW,
+                gridH,
+                pxPerDay,
+                pxPerMinute,
+            };
+
+            paintHeatmapWithOverlay();
+            if (!didInitialHeatmapScroll && activityCanvas.parentElement && model.hasAnyData) {
+                const scroller = activityCanvas.parentElement;
+                if (scroller.scrollWidth > scroller.clientWidth) {
+                    scroller.scrollLeft = scroller.scrollWidth;
+                }
+                didInitialHeatmapScroll = true;
+            }
+        }
+
+        function paintHeatmapWithOverlay() {
+            if (!heatmapState) return;
+            const ctx = activityCanvas.getContext('2d');
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.clearRect(0, 0, activityCanvas.width, activityCanvas.height);
+            ctx.drawImage(heatmapBufferCanvas, 0, 0);
+
+            if (!heatmapHover) return;
+            const { dpr, marginLeft, marginTop, gridW, gridH, pxPerDay, pxPerMinute } = heatmapState;
+            const palette = themePalette();
+            const cx = marginLeft + (heatmapHover.dayIndex + 0.5) * pxPerDay;
+            const cy = marginTop + heatmapHover.minute * pxPerMinute;
+
+            ctx.save();
+            ctx.scale(dpr, dpr);
+            ctx.strokeStyle = palette.text;
+            ctx.globalAlpha = 0.45;
+            ctx.lineWidth = 1;
+            if (typeof ctx.setLineDash === 'function') ctx.setLineDash([3, 3]);
+
+            ctx.beginPath();
+            ctx.moveTo(Math.round(cx) + 0.5, marginTop);
+            ctx.lineTo(Math.round(cx) + 0.5, marginTop + gridH);
+            ctx.moveTo(marginLeft, Math.round(cy) + 0.5);
+            ctx.lineTo(marginLeft + gridW, Math.round(cy) + 0.5);
+            ctx.stroke();
+
+            if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+            ctx.globalAlpha = 1;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+            ctx.fillStyle = palette.panelStrong;
+            ctx.fill();
+            ctx.strokeStyle = palette.text;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        function resolveNearestActiveMinute(dayKey, rawMinute) {
+            if (!heatmapState) return rawMinute;
+            const { model, pxPerMinute } = heatmapState;
+            const inRow = model.inputByDay[dayKey];
+            const vcRow = model.callByDay[dayKey];
+            const hasAt = (m) => Boolean((inRow && inRow[m] && inRow[m].value > 0) || (vcRow && vcRow[m]));
+            if (hasAt(rawMinute)) return rawMinute;
+            const snapRadius = Math.min(3, Math.max(1, Math.ceil(0.8 / pxPerMinute)));
+            for (let delta = 1; delta <= snapRadius; delta++) {
+                if (rawMinute - delta >= 0 && hasAt(rawMinute - delta)) return rawMinute - delta;
+                if (rawMinute + delta < 1440 && hasAt(rawMinute + delta)) return rawMinute + delta;
+            }
+            return rawMinute;
+        }
+
+        activityCanvas.addEventListener('mousemove', (ev) => {
+            if (!heatmapState) return;
+            const rect = activityCanvas.getBoundingClientRect();
+            const mx = ev.clientX - rect.left;
+            const my = ev.clientY - rect.top;
+            const { model, marginLeft, marginTop, gridW, gridH, pxPerDay } = heatmapState;
+
+            if (mx < marginLeft || mx > marginLeft + gridW || my < marginTop || my > marginTop + gridH) {
+                if (heatmapHover) {
+                    heatmapHover = null;
+                    paintHeatmapWithOverlay();
+                }
+                hideFloatingTooltip();
+                return;
+            }
+
+            const dayIndex = Math.max(0, Math.min(model.days.length - 1, Math.floor((mx - marginLeft) / pxPerDay)));
+            const rawMin = Math.max(0, Math.min(1439, Math.floor(((my - marginTop) / gridH) * 1440)));
+            const dayKey = model.days[dayIndex];
+            const minute = resolveNearestActiveMinute(dayKey, rawMin);
+
+            heatmapHover = { dayIndex, minute };
+            paintHeatmapWithOverlay();
+
+            const dateObj = parseLocalDayKey(dayKey);
+            const dateLabel = dateObj.toLocaleDateString(undefined, {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric',
+            });
+            const timeLabel = formatMinuteOfDay(minute);
+
+            const inCell = model.inputByDay[dayKey] && model.inputByDay[dayKey][minute];
+            const vcCell = model.callByDay[dayKey] && model.callByDay[dayKey][minute];
+
+            const keysVal = inCell ? (inCell.hasBreakdown ? inCell.keys : Math.round(inCell.value)) : 0;
+            const mouseStr = inCell && inCell.hasBreakdown ? formatDistanceFromPx(inCell.mousePx) : '0 m';
+            const callStr = vcCell
+                ? (vcCell.app ? `In call · ${escapeHtml(vcCell.app)}` : 'In call')
+                : 'Idle';
+
+            const html =
+                `<div class="ft-title">${escapeHtml(dateLabel)} · ${escapeHtml(timeLabel)}</div>` +
+                `<div class="ft-row"><span>Keystrokes</span><strong>${keysVal.toLocaleString()}</strong></div>` +
+                `<div class="ft-row"><span>Pointer</span><strong>${escapeHtml(mouseStr)}</strong></div>` +
+                `<div class="ft-row"><span>Call</span><span class="${vcCell ? 'ft-call' : ''}">${callStr}</span></div>`;
+
+            showFloatingTooltip(html, ev.clientX, ev.clientY);
+        });
+
+        activityCanvas.addEventListener('mouseleave', () => {
+            if (heatmapHover) {
+                heatmapHover = null;
+                paintHeatmapWithOverlay();
+            }
+            hideFloatingTooltip();
+        });
+
+        activityCanvas.addEventListener('click', (ev) => {
+            if (!heatmapState) return;
+            const rect = activityCanvas.getBoundingClientRect();
+            const mx = ev.clientX - rect.left;
+            const { model, marginLeft, gridW, pxPerDay } = heatmapState;
+            if (mx < marginLeft || mx > marginLeft + gridW) return;
+            const dayIndex = Math.max(0, Math.min(model.days.length - 1, Math.floor((mx - marginLeft) / pxPerDay)));
+            selectInspectedDay(model.days[dayIndex]);
+        });
+
+        activityCanvas.addEventListener('keydown', (ev) => {
+            if (!heatmapState || heatmapState.model.days.length === 0) return;
+            const days = heatmapState.model.days;
+            if (ev.key === 'Escape') {
+                if (selectedDayKey) {
+                    ev.preventDefault();
+                    selectInspectedDay(null);
+                }
+                return;
+            }
+            if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+                ev.preventDefault();
+                const currIdx = selectedDayKey ? days.indexOf(selectedDayKey) : -1;
+                let nextIdx;
+                if (currIdx < 0) {
+                    nextIdx = days.length - 1;
+                } else {
+                    nextIdx = ev.key === 'ArrowLeft'
+                        ? Math.max(0, currIdx - 1)
+                        : Math.min(days.length - 1, currIdx + 1);
+                }
+                selectInspectedDay(days[nextIdx]);
             }
         });
 
-        function updateRangeSummary() {
-            rangeSummary.textContent = `Tracking the ${RANGE_LABELS[currentRange]} across keyboard, mouse, and calls.`;
+        /* Selected Day Inspector */
+        function selectInspectedDay(dayKey) {
+            selectedDayKey = dayKey || null;
+            renderDayInspector();
+            syncCalendarSelection();
+            renderUnifiedHeatmap();
         }
 
-        function syncRangeButtons() {
-            rangeButtons.forEach(button => {
-                const active = button.dataset.range === currentRange;
-                button.classList.toggle('is-active', active);
-                button.setAttribute('aria-pressed', active ? 'true' : 'false');
+        document.getElementById('clearDayInspectorBtn').addEventListener('click', () => {
+            selectInspectedDay(null);
+        });
+
+        function computeDayInspection(dayKey) {
+            const calKeys = cachedCalendarMap[dayKey] || 0;
+            const model = heatmapState ? heatmapState.model : buildHeatmapDataModel();
+            const inRow = model.inputByDay[dayKey] || {};
+            const vcRow = model.callByDay[dayKey] || {};
+
+            let heatKeys = 0;
+            let mousePx = 0;
+            const activeMinuteSet = new Set();
+            const hourScores = new Array(24).fill(0);
+
+            Object.keys(inRow).forEach((mStr) => {
+                const m = parseInt(mStr, 10);
+                const cell = inRow[mStr];
+                if (cell.value > 0) {
+                    activeMinuteSet.add(m);
+                    hourScores[Math.floor(m / 60)] += 1;
+                }
+                heatKeys += cell.keys || 0;
+                mousePx += cell.mousePx || 0;
+            });
+
+            const apps = new Set();
+            let callMin = 0;
+            Object.keys(vcRow).forEach((mStr) => {
+                const m = parseInt(mStr, 10);
+                callMin += 1;
+                activeMinuteSet.add(m);
+                hourScores[Math.floor(m / 60)] += 1;
+                if (vcRow[mStr].app) apps.add(vcRow[mStr].app);
+            });
+
+            let peakHour = -1;
+            let peakMinCount = 0;
+            for (let h = 0; h < 24; h++) {
+                if (hourScores[h] > peakMinCount) {
+                    peakMinCount = hourScores[h];
+                    peakHour = h;
+                }
+            }
+
+            return {
+                totalKeys: Math.max(calKeys, heatKeys),
+                mousePx,
+                activeMinutes: activeMinuteSet.size,
+                callMinutes: callMin,
+                apps: Array.from(apps),
+                peakHour,
+                peakMinCount,
+            };
+        }
+
+        function renderDayInspector() {
+            const inspectorEl = document.getElementById('dayInspector');
+            if (!selectedDayKey) {
+                inspectorEl.hidden = true;
+                return;
+            }
+            const dateObj = parseLocalDayKey(selectedDayKey);
+            const dateStr = dateObj.toLocaleDateString(undefined, {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric',
+            });
+            const info = computeDayInspection(selectedDayKey);
+            const callAppsSuffix = info.apps.length > 0 ? ` (${escapeHtml(info.apps.join(', '))})` : '';
+            const peakText = info.peakHour >= 0
+                ? `${formatHour(info.peakHour)} (${info.peakMinCount}m)`
+                : '—';
+
+            document.getElementById('inspectorDate').textContent = dateStr;
+            document.getElementById('inspectorMetrics').innerHTML =
+                `<span>Keys: <strong>${info.totalKeys.toLocaleString()}</strong></span>` +
+                `<span>Pointer: <strong>${escapeHtml(formatDistanceFromPx(info.mousePx))}</strong></span>` +
+                `<span>Active: <strong>${escapeHtml(formatDuration(info.activeMinutes))}</strong></span>` +
+                `<span>Calls: <strong>${escapeHtml(formatDuration(info.callMinutes))}</strong>${callAppsSuffix}</span>` +
+                `<span>Peak Hour: <strong>${escapeHtml(peakText)}</strong></span>`;
+            inspectorEl.hidden = false;
+        }
+
+        /* Annual Activity Calendar (p95 buckets + custom tooltip + roving tabindex) */
+        const calendarGridEl = document.getElementById('heatmap');
+
+        function syncCalendarSelection() {
+            const cells = calendarGridEl.querySelectorAll('.day-cell');
+            cells.forEach((cell) => {
+                const isSel = Boolean(selectedDayKey && cell.dataset.day === selectedDayKey);
+                cell.classList.toggle('is-selected', isSel);
             });
         }
 
-        function setRange(range) {
-            currentRange = range;
-            rangeGeneration += 1;
-            if (statsAbortController) {
-                statsAbortController.abort();
-            }
-            if (vcStatsAbortController) {
-                vcStatsAbortController.abort();
-            }
-            syncRangeButtons();
-            updateRangeSummary();
-            fetchStats();
-            fetchVideoCallStats(true);
-        }
-
-        rangeButtons.forEach(button => {
-            button.addEventListener('click', () => setRange(button.dataset.range));
-        });
-
         function renderActivityCalendar(calendar) {
-            const container = document.getElementById('heatmap');
             const monthContainer = document.getElementById('heatmap-months');
-            container.innerHTML = '';
+            const scaleNoteEl = document.getElementById('calendarScaleNote');
+            calendarGridEl.innerHTML = '';
             monthContainer.innerHTML = '';
 
-            const counts = {};
-            let max = 0;
+            const dayCounts = {};
+            const positiveCounts = [];
 
-            if (calendar) {
-                calendar.forEach(point => {
-                    const day = new Date(point.time * 1000).setHours(0, 0, 0, 0);
-                    counts[day] = point.count;
-                    if (point.count > max) max = point.count;
+            if (Array.isArray(calendar)) {
+                calendar.forEach((point) => {
+                    const d = new Date(point.time * 1000);
+                    const key = formatLocalDayKey(d);
+                    const count = Number(point.count) || 0;
+                    dayCounts[key] = count;
+                    if (count > 0) positiveCounts.push(count);
                 });
             }
+            cachedCalendarMap = dayCounts;
+
+            const p95 = computePercentile(positiveCounts, 0.95);
+            scaleNoteEl.textContent = p95 > 0 ? `· p95 ${Math.round(p95).toLocaleString()} keys/day` : '';
 
             const today = new Date();
             today.setHours(0, 0, 0, 0);
+            const todayKey = formatLocalDayKey(today);
 
             const oneYearAgo = new Date(today);
             oneYearAgo.setDate(today.getDate() - 364);
@@ -1040,6 +2621,7 @@
             startDate.setDate(oneYearAgo.getDate() - dayOfWeek);
 
             let currentMonth = -1;
+            const focusTargetKey = selectedDayKey || todayKey;
 
             for (let i = 0; i < 371; i++) {
                 const current = new Date(startDate);
@@ -1064,81 +2646,143 @@
                     if (showLabel) {
                         label.textContent = thursday.toLocaleString(undefined, { month: 'short' });
                     }
-
                     monthContainer.appendChild(label);
                 }
 
-                const timestamp = current.getTime();
-                const count = counts[timestamp] || 0;
+                const dayKey = formatLocalDayKey(current);
+                const count = dayCounts[dayKey] || 0;
                 const cell = document.createElement('div');
                 cell.className = 'day-cell';
+                cell.dataset.day = dayKey;
+                cell.dataset.count = String(count);
+                cell.dataset.idx = String(i);
+                cell.setAttribute('role', 'gridcell');
+                cell.tabIndex = dayKey === focusTargetKey ? 0 : -1;
 
-                if (count > 0) {
-                    if (count > max * 0.75) cell.classList.add('l4');
-                    else if (count > max * 0.5) cell.classList.add('l3');
-                    else if (count > max * 0.25) cell.classList.add('l2');
+                if (count > 0 && p95 > 0) {
+                    const ratio = count / p95;
+                    if (ratio >= 0.78) cell.classList.add('l4');
+                    else if (ratio >= 0.50) cell.classList.add('l3');
+                    else if (ratio >= 0.22) cell.classList.add('l2');
                     else cell.classList.add('l1');
                 }
 
-                cell.title = `${current.toDateString()}: ${count} keystrokes`;
-                cell.setAttribute('aria-label', `${current.toDateString()}: ${count} keystrokes`);
-                container.appendChild(cell);
+                if (selectedDayKey && dayKey === selectedDayKey) {
+                    cell.classList.add('is-selected');
+                }
+
+                const humanDate = current.toLocaleDateString(undefined, {
+                    weekday: 'short',
+                    month: 'short',
+                    day: 'numeric',
+                    year: 'numeric',
+                });
+                cell.setAttribute('aria-label', `${humanDate}: ${count.toLocaleString()} keystrokes`);
+                calendarGridEl.appendChild(cell);
+            }
+
+            if (!calendarGridEl.querySelector('[tabindex="0"]') && calendarGridEl.lastElementChild) {
+                calendarGridEl.lastElementChild.tabIndex = 0;
+            }
+            const calShell = calendarGridEl.closest('.calendar-shell');
+            if (!didInitialCalendarScroll && calShell && calShell.scrollWidth > calShell.clientWidth) {
+                calShell.scrollLeft = calShell.scrollWidth;
+                didInitialCalendarScroll = true;
             }
         }
 
-        function formatHour(hour) {
-            const suffix = hour >= 12 ? 'PM' : 'AM';
-            const normalized = hour % 12 === 0 ? 12 : hour % 12;
-            return `${normalized} ${suffix}`;
+        function showCalendarCellTooltip(cell, clientX, clientY) {
+            const dayKey = cell.dataset.day;
+            if (!dayKey) return;
+            const count = Number(cell.dataset.count) || 0;
+            const dateObj = parseLocalDayKey(dayKey);
+            const dateLabel = dateObj.toLocaleDateString(undefined, {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric',
+            });
+            const model = heatmapState ? heatmapState.model : null;
+            const callMin = model && model.callByDay[dayKey]
+                ? Object.keys(model.callByDay[dayKey]).length
+                : 0;
+            const callRow = callMin > 0
+                ? `<div class="ft-row"><span>Calls</span><span class="ft-call">${escapeHtml(formatDuration(callMin))}</span></div>`
+                : '';
+
+            const html =
+                `<div class="ft-title">${escapeHtml(dateLabel)}</div>` +
+                `<div class="ft-row"><span>Keystrokes</span><strong>${count.toLocaleString()}</strong></div>` +
+                callRow;
+            showFloatingTooltip(html, clientX, clientY);
         }
 
-        function formatHistoryLabel(unixSeconds, range) {
-            const date = new Date(unixSeconds * 1000);
-            if (range === '1y') {
-                return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        calendarGridEl.addEventListener('mousemove', (ev) => {
+            const cell = ev.target.closest('.day-cell');
+            if (!cell) {
+                hideFloatingTooltip();
+                return;
             }
-            if (range === '7d' || range === '30d') {
-                return date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric' });
-            }
-            return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-        }
+            showCalendarCellTooltip(cell, ev.clientX, ev.clientY);
+        });
 
-        function formatLocalDayKey(date) {
-            return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-        }
+        calendarGridEl.addEventListener('mouseleave', () => {
+            hideFloatingTooltip();
+        });
 
-        function buildDateSpanThroughToday(dayKeys) {
-            const sorted = Array.from(dayKeys).sort();
-            if (sorted.length === 0) {
-                return [];
-            }
-            const [year, month, day] = sorted[0].split('-').map(Number);
-            const cursor = new Date(year, month - 1, day);
-            const today = new Date();
-            today.setHours(0, 0, 0, 0);
-            const days = [];
-            while (cursor <= today) {
-                days.push(formatLocalDayKey(cursor));
-                cursor.setDate(cursor.getDate() + 1);
-            }
-            return days;
-        }
+        calendarGridEl.addEventListener('focusin', (ev) => {
+            const cell = ev.target.closest('.day-cell');
+            if (!cell) return;
+            const rect = cell.getBoundingClientRect();
+            showCalendarCellTooltip(cell, rect.left + rect.width / 2, rect.top);
+        });
 
-        function updateVideoCallBadge(status) {
-            const indicator = document.getElementById('callStatus');
-            const statusText = document.getElementById('callStatusText');
-            const vc = status || {};
-            const activeApps = [...new Set([...(vc.camera_users || []), ...(vc.microphone_users || [])].filter(Boolean))];
+        calendarGridEl.addEventListener('focusout', () => {
+            hideFloatingTooltip();
+        });
 
-            if (vc.in_call) {
-                indicator.classList.add('active');
-                indicator.title = activeApps.length ? `In call: ${activeApps.join(', ')}` : 'Call active';
-                statusText.textContent = activeApps.length ? activeApps.join(' • ') : 'Call active';
-            } else {
-                indicator.classList.remove('active');
-                indicator.title = 'Not in a call';
-                statusText.textContent = 'Idle';
+        calendarGridEl.addEventListener('click', (ev) => {
+            const cell = ev.target.closest('.day-cell');
+            if (!cell || !cell.dataset.day) return;
+            selectInspectedDay(cell.dataset.day);
+        });
+
+        calendarGridEl.addEventListener('keydown', (ev) => {
+            const cell = ev.target.closest('.day-cell');
+            if (!cell) return;
+            const idx = parseInt(cell.dataset.idx || '0', 10);
+            const allCells = calendarGridEl.querySelectorAll('.day-cell');
+            if (ev.key === 'Enter' || ev.key === ' ') {
+                ev.preventDefault();
+                selectInspectedDay(cell.dataset.day);
+                return;
             }
+            let nextIdx = idx;
+            if (ev.key === 'ArrowRight') nextIdx = Math.min(allCells.length - 1, idx + 7);
+            else if (ev.key === 'ArrowLeft') nextIdx = Math.max(0, idx - 7);
+            else if (ev.key === 'ArrowDown') nextIdx = Math.min(allCells.length - 1, idx + 1);
+            else if (ev.key === 'ArrowUp') nextIdx = Math.max(0, idx - 1);
+            else return;
+
+            ev.preventDefault();
+            cell.tabIndex = -1;
+            const target = allCells[nextIdx];
+            if (target) {
+                target.tabIndex = 0;
+                target.focus();
+            }
+        });
+
+        /* API Fetching & Synchronization */
+        function buildApiUrl(path, extraParams = {}) {
+            const params = new URLSearchParams();
+            Object.keys(extraParams).forEach((k) => {
+                if (extraParams[k] !== undefined && extraParams[k] !== null) {
+                    params.set(k, String(extraParams[k]));
+                }
+            });
+            params.set('machine', selectedMachine || 'all');
+            return `${path}?${params.toString()}`;
         }
 
         async function fetchStats() {
@@ -1147,199 +2791,127 @@
             }
             const controller = new AbortController();
             statsAbortController = controller;
-            const requestGen = rangeGeneration;
+            const reqGen = requestGeneration;
             const requestedRange = currentRange;
 
             try {
-                const response = await fetch('/api/stats?range=' + encodeURIComponent(requestedRange), {
+                const response = await fetch(buildApiUrl('/api/stats', { range: requestedRange }), {
                     signal: controller.signal,
                 });
                 if (response.ok === false) {
                     throw new Error(`HTTP ${response.status}`);
                 }
                 const data = await response.json();
-                if (controller.signal.aborted || requestGen !== rangeGeneration || requestedRange !== currentRange) {
+                if (controller.signal.aborted || reqGen !== requestGeneration || requestedRange !== currentRange) {
                     return;
                 }
 
-                document.getElementById('totalKeystrokes').textContent = data.total.toLocaleString();
+                lastStatsData = data;
+                setPollLive();
 
-                if (data.kpm) {
-                    document.getElementById('kpmMax').textContent = data.kpm.max.toLocaleString();
-                    document.getElementById('kpmAvg').textContent = data.kpm.avg.toFixed(1);
-                }
+                syncMachineControl(data.machines, data.local_machine, data.selected_machine);
+                updateWindowSummary();
+                renderOverview();
+
+                // Keyboard metrics
+                const totalKeys = Number(data.total) || 0;
+                const backspaces = (data.typing && Number(data.typing.backspaces)) || 0;
+                const printable = (data.typing && typeof data.typing.printable_chars === 'number')
+                    ? data.typing.printable_chars
+                    : Math.max(0, totalKeys - backspaces);
+                const printablePct = totalKeys > 0 ? ` (${Math.round((printable / totalKeys) * 100)}%)` : '';
+
+                document.getElementById('totalKeystrokes').textContent = totalKeys.toLocaleString();
+                document.getElementById('printableSub').textContent =
+                    `${printable.toLocaleString()} printable chars${printablePct}`;
+
+                const kpmObj = data.kpm || {};
+                const wallAvg = Number(kpmObj.avg) || 0;
+                const peakKpm = Number(kpmObj.max) || 0;
+                const typingMin = typeof kpmObj.active_minutes === 'number'
+                    ? kpmObj.active_minutes
+                    : (totalKeys > 0 && wallAvg > 0 ? Math.max(1, Math.round(totalKeys / Math.max(wallAvg, 1))) : 0);
+                const activeAvg = (typeof kpmObj.active_avg === 'number' && kpmObj.active_avg > 0)
+                    ? kpmObj.active_avg
+                    : wallAvg;
+
+                document.getElementById('activeKpm').textContent = activeAvg.toFixed(1);
+                document.getElementById('kpmSub').textContent =
+                    `Peak ${peakKpm.toLocaleString()} KPM · ${typingMin.toLocaleString()}m typing · ${wallAvg.toFixed(1)} wall KPM`;
 
                 document.getElementById('charsPerBackspace').textContent =
-                    data.typing && data.typing.backspaces > 0
-                        ? data.typing.chars_per_backspace.toFixed(1)
-                        : '-';
+                    backspaces > 0 && data.typing
+                        ? Number(data.typing.chars_per_backspace || 0).toFixed(1)
+                        : '—';
+                document.getElementById('backspaceSub').textContent =
+                    totalKeys > 0 && backspaces === 0
+                        ? '0 backspaces · clean run'
+                        : `${backspaces.toLocaleString()} ${backspaces === 1 ? 'backspace' : 'backspaces'}`;
 
-                const meters = data.mouse.distance / (96 / 0.0254);
-                document.getElementById('mouseDist').textContent = meters.toFixed(2) + 'm';
-                document.getElementById('clicksLeft').textContent = data.mouse.clicks_left.toLocaleString();
-                document.getElementById('clicksRight').textContent = data.mouse.clicks_right.toLocaleString();
-                document.getElementById('scrolls').textContent = Math.round(data.mouse.scroll / 100).toLocaleString();
+                // Mouse metrics
+                const mouseObj = data.mouse || {};
+                const rawDistPx = Number(mouseObj.distance) || 0;
+                const clicksL = Number(mouseObj.clicks_left) || 0;
+                const clicksR = Number(mouseObj.clicks_right) || 0;
+                const clicksSum = clicksL + clicksR;
+                const scrollRaw = Number(mouseObj.scroll) || 0;
+
+                document.getElementById('mouseDist').textContent = formatDistanceFromPx(rawDistPx);
+                document.getElementById('mouseDistSub').textContent = `${Math.round(rawDistPx).toLocaleString()} px @ 96 DPI`;
+
+                document.getElementById('clicksTotal').textContent = clicksSum.toLocaleString();
+                if (clicksSum > 0) {
+                    const pctL = Math.round((clicksL / clicksSum) * 100);
+                    const pctR = 100 - pctL;
+                    document.getElementById('clicksSub').textContent =
+                        `${pctL}% L (${clicksL.toLocaleString()}) / ${pctR}% R (${clicksR.toLocaleString()})`;
+                } else {
+                    document.getElementById('clicksSub').textContent = '0% L / 0% R';
+                }
+
+                document.getElementById('scrolls').textContent = Math.round(scrollRaw / 100).toLocaleString();
+                document.getElementById('scrollsSub').textContent = `${scrollRaw.toLocaleString()} scroll units`;
 
                 updateVideoCallBadge(data.video_call);
 
-                const labels = data.history.map(point => formatHistoryLabel(point.time, requestedRange));
+                // Bucketed Keystroke & Mouse Charts
+                currentBucketSec = resolveBucketSeconds(data);
+                const unitInfo = bucketUnitNoun(currentBucketSec);
+                document.getElementById('historyChartTitle').textContent = `Keystrokes / ${unitInfo.title}`;
+                document.getElementById('historyChartUnit').textContent = unitInfo.badge;
+                document.getElementById('mouseChartTitle').textContent = `Pointer Distance / ${unitInfo.title}`;
 
-                const desiredType = getHistoryChartType(requestedRange);
-                if (desiredType !== currentHistoryChartType) {
+                const desiredType = getTimeSeriesChartType(requestedRange);
+                if (desiredType !== currentSeriesType) {
                     historyChart.destroy();
-                    currentHistoryChartType = desiredType;
+                    mouseChart.destroy();
+                    currentSeriesType = desiredType;
                     historyChart = createHistoryChart(desiredType);
+                    mouseChart = createMouseChart(desiredType);
                 }
 
-                historyChart.data.labels = labels;
-                historyChart.data.datasets[0].data = data.history.map(point => point.count);
+                const histSeries = Array.isArray(data.history) ? data.history : [];
+                const histLabels = histSeries.map((pt) => formatHistoryBucketLabel(pt.time, currentBucketSec));
+                historyChart.data.labels = histLabels;
+                historyChart.data.datasets[0].data = histSeries.map((pt) => pt.count);
                 historyChart.update();
 
-                keysChart.data.labels = data.top_keys.map(key => key.key === ' ' ? 'Space' : key.key);
-                keysChart.data.datasets[0].data = data.top_keys.map(key => key.count);
-                keysChart.update();
+                const mouseHist = Array.isArray(mouseObj.history) ? mouseObj.history : [];
+                mouseChart.data.labels = mouseHist.map((pt) => formatHistoryBucketLabel(pt.time, currentBucketSec));
+                mouseChart.data.datasets[0].data = mouseHist.map((pt) => pxToMeters(pt.count));
+                mouseChart.update();
 
+                renderTopKeys(data);
                 renderActivityCalendar(data.calendar);
-
-                document.getElementById('busiestHour').textContent =
-                    data.busiest_hour >= 0 ? formatHour(data.busiest_hour) : '-';
-                document.getElementById('busiestDay').textContent =
-                    data.busiest_day >= 0
-                        ? ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][data.busiest_day]
-                        : '-';
-                document.getElementById('avgCallMinutes').textContent =
-                    data.avg_call_minutes_per_day > 0 ? data.avg_call_minutes_per_day.toFixed(1) : '-';
+                if (selectedDayKey) {
+                    renderDayInspector();
+                }
             } catch (error) {
                 if (error && error.name === 'AbortError') {
                     return;
                 }
                 console.error('Error fetching stats:', error);
-            }
-        }
-
-        function renderActivityHeatmap(points) {
-            const palette = themePalette();
-            if (!points || points.length === 0) {
-                heatmapDays = [];
-                return;
-            }
-
-            const dayMap = {};
-            let maxVal = 0;
-
-            points.forEach(point => {
-                const date = new Date(point.ts * 1000);
-                const day = formatLocalDayKey(date);
-                const minute = date.getHours() * 60 + date.getMinutes();
-                if (!dayMap[day]) dayMap[day] = {};
-                dayMap[day][minute] = (dayMap[day][minute] || 0) + point.value;
-                if (dayMap[day][minute] > maxVal) maxVal = dayMap[day][minute];
-            });
-
-            const days = buildDateSpanThroughToday(Object.keys(dayMap));
-            heatmapDays = days;
-            const numDays = days.length;
-            if (numDays === 0) {
-                return;
-            }
-
-            const totalMinutes = 1440;
-            const dpr = window.devicePixelRatio || 1;
-
-            const marginLeft = 50;
-            const marginBottom = 30;
-            const marginTop = 5;
-            const marginRight = 5;
-
-            const containerWidth = activityCanvas.parentElement.clientWidth;
-            const gridW = Math.max(containerWidth - marginLeft - marginRight, numDays);
-            const gridH = 400;
-            const cssW = gridW + marginLeft + marginRight;
-            const cssH = gridH + marginTop + marginBottom;
-
-            activityCanvas.width = Math.round(cssW * dpr);
-            activityCanvas.height = Math.round(cssH * dpr);
-            activityCanvas.style.width = cssW + 'px';
-            activityCanvas.style.height = cssH + 'px';
-
-            const ctx = activityCanvas.getContext('2d');
-            ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.scale(dpr, dpr);
-            ctx.fillStyle = palette.panelStrong;
-            ctx.fillRect(0, 0, cssW, cssH);
-
-            const pxPerDay = gridW / numDays;
-            const pxPerMinute = gridH / totalMinutes;
-
-            ctx.fillStyle = palette.weekendTint;
-            for (let dayIndex = 0; dayIndex < numDays; dayIndex++) {
-                const [year, month, day] = days[dayIndex].split('-').map(Number);
-                const date = new Date(year, month - 1, day);
-                const dow = date.getDay();
-                if (dow === 0 || dow === 6) {
-                    const x = marginLeft + dayIndex * pxPerDay;
-                    const width = Math.max(Math.ceil(pxPerDay), 1);
-                    ctx.fillRect(x, marginTop, width, gridH);
-                }
-            }
-
-            if (maxVal > 0) {
-                for (let dayIndex = 0; dayIndex < numDays; dayIndex++) {
-                    const day = days[dayIndex];
-                    const row = dayMap[day];
-                    if (!row) continue;
-                    const x = marginLeft + dayIndex * pxPerDay;
-                    const width = Math.max(Math.ceil(pxPerDay), 1);
-                    for (const minuteKey in row) {
-                        const minute = parseInt(minuteKey, 10);
-                        const value = row[minute];
-                        if (value <= 0) continue;
-                        const intensity = Math.min(value / maxVal, 1);
-                        ctx.fillStyle = mixHexColors(palette.activityHeatLow, palette.activityHeatHigh, intensity);
-                        const y = marginTop + minute * pxPerMinute;
-                        const height = Math.max(Math.ceil(pxPerMinute), 1);
-                        ctx.fillRect(x, y, width, height);
-                    }
-                }
-            }
-
-            ctx.fillStyle = palette.muted;
-            ctx.font = '12px "Avenir Next", "Segoe UI Variable", sans-serif';
-            ctx.textAlign = 'right';
-            ctx.textBaseline = 'middle';
-            for (let hour = 0; hour <= 24; hour += 3) {
-                const y = marginTop + hour * 60 * pxPerMinute;
-                ctx.fillText(formatHour(hour === 24 ? 0 : hour), marginLeft - 6, y);
-            }
-
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'top';
-            const maxLabels = Math.max(1, Math.min(numDays, Math.floor(gridW / 60)));
-            const step = Math.max(1, Math.floor(numDays / maxLabels));
-            for (let i = 0; i < numDays; i += step) {
-                const x = marginLeft + (i + 0.5) * pxPerDay;
-                const [year, month, day] = days[i].split('-').map(Number);
-                const date = new Date(year, month - 1, day);
-                ctx.fillText(
-                    date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-                    x,
-                    marginTop + gridH + 6
-                );
-            }
-
-            ctx.strokeStyle = palette.grid;
-            ctx.lineWidth = 0.75;
-            ctx.strokeRect(marginLeft, marginTop, gridW, gridH);
-        }
-
-        async function fetchHeatmap() {
-            try {
-                const response = await fetch('/api/heatmap');
-                const points = await response.json();
-                cachedHeatmapPoints = Array.isArray(points) ? points : [];
-                renderActivityHeatmap(cachedHeatmapPoints);
-            } catch (error) {
-                console.error('Error fetching heatmap:', error);
+                setPollOffline();
             }
         }
 
@@ -1349,7 +2921,7 @@
             }
             const controller = new AbortController();
             vcStatsAbortController = controller;
-            const requestGen = rangeGeneration;
+            const reqGen = requestGeneration;
             const requestedRange = currentRange;
 
             const appsSpinner = document.getElementById('callAppsSpinner');
@@ -1357,211 +2929,200 @@
 
             try {
                 if (showSpinners) {
-                    appsSpinner.classList.toggle('is-hidden', false);
-                    dailySpinner.classList.toggle('is-hidden', false);
+                    appsSpinner.classList.remove('is-hidden');
+                    dailySpinner.classList.remove('is-hidden');
                 }
 
-                const statsResponse = await fetch('/api/videocall/stats?range=' + encodeURIComponent(requestedRange), {
+                const response = await fetch(buildApiUrl('/api/videocall/stats', { range: requestedRange }), {
                     signal: controller.signal,
                 });
-                if (statsResponse.ok === false) {
-                    throw new Error(`HTTP ${statsResponse.status}`);
+                if (response.ok === false) {
+                    throw new Error(`HTTP ${response.status}`);
                 }
-                const stats = await statsResponse.json();
-                if (controller.signal.aborted || requestGen !== rangeGeneration || requestedRange !== currentRange) {
+                const stats = await response.json();
+                if (controller.signal.aborted || reqGen !== requestGeneration || requestedRange !== currentRange) {
                     return;
                 }
 
-                document.getElementById('callMinutes').textContent = stats.total_minutes || 0;
-                document.getElementById('callCount').textContent = stats.total_calls || 0;
-                document.getElementById('cameraMinutes').textContent = stats.camera_minutes || 0;
-                document.getElementById('micMinutes').textContent = stats.microphone_minutes || 0;
+                lastVCStats = stats;
+                renderOverview();
 
-                if (stats.app_breakdown && stats.app_breakdown.length > 0) {
-                    callAppsChart.data.labels = stats.app_breakdown.map(item => item.app);
-                    callAppsChart.data.datasets[0].data = stats.app_breakdown.map(item => item.minutes);
+                const totalMin = Number(stats.total_minutes) || 0;
+                const totalCalls = Number(stats.total_calls) || 0;
+                const camMin = Number(stats.camera_minutes) || 0;
+                const micMin = Number(stats.microphone_minutes) || 0;
+
+                document.getElementById('callMinutes').textContent = formatDuration(totalMin);
+                document.getElementById('callMinutesSub').textContent = `${totalMin.toLocaleString()} min detected`;
+
+                document.getElementById('callCount').textContent = totalCalls.toLocaleString();
+                document.getElementById('callCountSub').textContent = totalCalls > 0
+                    ? `Avg ${formatDuration(totalMin / totalCalls)} / call`
+                    : 'No completed sessions';
+
+                document.getElementById('camMicTime').textContent = `${formatDuration(camMin)} / ${formatDuration(micMin)}`;
+                if (totalMin > 0) {
+                    const camPct = Math.min(100, Math.round((camMin / totalMin) * 100));
+                    const micPct = Math.min(100, Math.round((micMin / totalMin) * 100));
+                    document.getElementById('camMicSub').textContent = `${camPct}% camera · ${micPct}% mic share`;
                 } else {
-                    callAppsChart.data.labels = ['No data'];
-                    callAppsChart.data.datasets[0].data = [0];
+                    document.getElementById('camMicSub').textContent = '0% camera share';
                 }
+
+                // App breakdown chart (no fake 'No data': [0])
+                const apps = Array.isArray(stats.app_breakdown) ? stats.app_breakdown : [];
+                callAppsChart.data.labels = apps.map((item) => item.app);
+                callAppsChart.data.datasets[0].data = apps.map((item) => item.minutes);
                 callAppsChart.update();
 
-                if (stats.daily_minutes && stats.daily_minutes.length > 0) {
-                    callDailyChart.data.labels = stats.daily_minutes.map(item =>
-                        new Date(item.time * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
-                    );
-                    callDailyChart.data.datasets[0].data = stats.daily_minutes.map(item => item.count);
+                // Call Timeline using bucket_minutes (falling back to daily_minutes)
+                const hasBuckets = Array.isArray(stats.bucket_minutes) && stats.bucket_minutes.length > 0;
+                const timelinePoints = hasBuckets
+                    ? stats.bucket_minutes
+                    : (Array.isArray(stats.daily_minutes) ? stats.daily_minutes : []);
+
+                if (typeof stats.bucket_seconds === 'number' && stats.bucket_seconds > 0) {
+                    currentCallBucketSec = stats.bucket_seconds;
                 } else {
-                    callDailyChart.data.labels = ['No data'];
-                    callDailyChart.data.datasets[0].data = [0];
+                    currentCallBucketSec = requestedRange === '1h' ? 60 : (requestedRange === '24h' ? 3600 : 86400);
                 }
+
+                const timelineTitleEl = document.getElementById('callTimelineTitle');
+                const timelineUnitEl = document.getElementById('callTimelineUnit');
+                if (requestedRange === '1h' || currentCallBucketSec === 60) {
+                    timelineTitleEl.textContent = 'Call Minutes / Minute';
+                    timelineUnitEl.textContent = '60s buckets';
+                } else if (requestedRange === '24h' || currentCallBucketSec === 3600) {
+                    timelineTitleEl.textContent = 'Hourly Call Minutes';
+                    timelineUnitEl.textContent = 'Hourly buckets';
+                } else {
+                    timelineTitleEl.textContent = 'Daily Call Minutes';
+                    timelineUnitEl.textContent = 'Daily buckets';
+                }
+
+                callDailyChart.data.labels = timelinePoints.map((item) => {
+                    const d = new Date(item.time * 1000);
+                    if (currentCallBucketSec <= 3600) {
+                        return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                    }
+                    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+                });
+                callDailyChart.data.datasets[0].data = timelinePoints.map((item) => item.count);
                 callDailyChart.update();
             } catch (error) {
                 if (error && error.name === 'AbortError') {
                     return;
                 }
                 console.error('Error fetching video call stats:', error);
+                setPollOffline();
             } finally {
                 if (vcStatsAbortController === controller) {
-                    appsSpinner.classList.toggle('is-hidden', true);
-                    dailySpinner.classList.toggle('is-hidden', true);
+                    appsSpinner.classList.add('is-hidden');
+                    dailySpinner.classList.add('is-hidden');
                 }
-            }
-        }
-
-        function renderCallHeatmap(points) {
-            const palette = themePalette();
-            const dayMap = {};
-            if (points && points.length > 0) {
-                points.forEach(point => {
-                    const date = new Date(point.ts * 1000);
-                    const day = formatLocalDayKey(date);
-                    const minute = date.getHours() * 60 + date.getMinutes();
-                    if (!dayMap[day]) dayMap[day] = {};
-                    dayMap[day][minute] = (dayMap[day][minute] || 0) + point.value;
-                });
-            }
-
-            const unionDayKeys = new Set([...heatmapDays, ...Object.keys(dayMap)]);
-            const callDays = buildDateSpanThroughToday(unionDayKeys);
-            const numDays = callDays.length;
-            if (numDays === 0) {
-                return;
-            }
-
-            const totalMinutes = 1440;
-            const dpr = window.devicePixelRatio || 1;
-            const marginLeft = 50;
-            const marginBottom = 30;
-            const marginTop = 5;
-            const marginRight = 5;
-            const containerWidth = callHeatmapCanvas.parentElement.clientWidth;
-            const gridW = Math.max(containerWidth - marginLeft - marginRight, numDays);
-            const gridH = 200;
-            const cssW = gridW + marginLeft + marginRight;
-            const cssH = gridH + marginTop + marginBottom;
-
-            callHeatmapCanvas.width = Math.round(cssW * dpr);
-            callHeatmapCanvas.height = Math.round(cssH * dpr);
-            callHeatmapCanvas.style.width = cssW + 'px';
-            callHeatmapCanvas.style.height = cssH + 'px';
-
-            const ctx = callHeatmapCanvas.getContext('2d');
-            ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.scale(dpr, dpr);
-            ctx.fillStyle = palette.panelStrong;
-            ctx.fillRect(0, 0, cssW, cssH);
-
-            const pxPerDay = gridW / numDays;
-            const pxPerMinute = gridH / totalMinutes;
-
-            ctx.fillStyle = palette.weekendTint;
-            for (let dayIndex = 0; dayIndex < numDays; dayIndex++) {
-                const [year, month, day] = callDays[dayIndex].split('-').map(Number);
-                const date = new Date(year, month - 1, day);
-                const dow = date.getDay();
-                if (dow === 0 || dow === 6) {
-                    const x = marginLeft + dayIndex * pxPerDay;
-                    const width = Math.max(Math.ceil(pxPerDay), 1);
-                    ctx.fillRect(x, marginTop, width, gridH);
-                }
-            }
-
-            for (let dayIndex = 0; dayIndex < numDays; dayIndex++) {
-                const row = dayMap[callDays[dayIndex]];
-                if (!row) continue;
-                const x = marginLeft + dayIndex * pxPerDay;
-                const width = Math.max(Math.ceil(pxPerDay), 1);
-                for (const minuteKey in row) {
-                    const minute = parseInt(minuteKey, 10);
-                    const value = row[minute];
-                    if (value <= 0) continue;
-                    const y = marginTop + minute * pxPerMinute;
-                    const height = Math.max(Math.ceil(pxPerMinute), 1);
-                    ctx.fillStyle = palette.call;
-                    ctx.fillRect(x, y, width, height);
-                }
-            }
-
-            ctx.fillStyle = palette.muted;
-            ctx.font = '12px "Avenir Next", "Segoe UI Variable", sans-serif';
-            ctx.textAlign = 'right';
-            ctx.textBaseline = 'middle';
-            for (let hour = 0; hour <= 24; hour += 3) {
-                const y = marginTop + hour * 60 * pxPerMinute;
-                ctx.fillText(formatHour(hour === 24 ? 0 : hour), marginLeft - 6, y);
-            }
-
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'top';
-            const maxLabels = Math.max(1, Math.min(numDays, Math.floor(gridW / 60)));
-            const step = Math.max(1, Math.floor(numDays / maxLabels));
-            for (let i = 0; i < numDays; i += step) {
-                const x = marginLeft + (i + 0.5) * pxPerDay;
-                const [year, month, day] = callDays[i].split('-').map(Number);
-                const date = new Date(year, month - 1, day);
-                ctx.fillText(
-                    date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-                    x,
-                    marginTop + gridH + 6
-                );
-            }
-
-            ctx.strokeStyle = palette.grid;
-            ctx.lineWidth = 0.75;
-            ctx.strokeRect(marginLeft, marginTop, gridW, gridH);
-        }
-
-        async function fetchCallHeatmap() {
-            try {
-                const response = await fetch('/api/videocall/heatmap');
-                const points = await response.json();
-                cachedCallHeatmapPoints = Array.isArray(points) ? points : [];
-                renderCallHeatmap(cachedCallHeatmapPoints);
-            } catch (error) {
-                console.error('Error fetching call heatmap:', error);
             }
         }
 
         async function refreshHeatmaps() {
+            if (heatmapAbortController) {
+                heatmapAbortController.abort();
+            }
+            const controller = new AbortController();
+            heatmapAbortController = controller;
+            const reqGen = requestGeneration;
+
             const [activityResult, callResult] = await Promise.allSettled([
-                fetch('/api/heatmap').then(r => {
+                fetch(buildApiUrl('/api/heatmap'), { signal: controller.signal }).then((r) => {
                     if (r.ok === false) throw new Error(`HTTP ${r.status}`);
                     return r.json();
                 }),
-                fetch('/api/videocall/heatmap').then(r => {
+                fetch(buildApiUrl('/api/videocall/heatmap'), { signal: controller.signal }).then((r) => {
                     if (r.ok === false) throw new Error(`HTTP ${r.status}`);
                     return r.json();
                 }),
             ]);
 
+            if (controller.signal.aborted || reqGen !== requestGeneration) {
+                return;
+            }
+
             if (activityResult.status === 'fulfilled') {
                 cachedHeatmapPoints = Array.isArray(activityResult.value) ? activityResult.value : [];
-            } else {
-                console.error('Error fetching heatmap:', activityResult.reason);
             }
-
             if (callResult.status === 'fulfilled') {
                 cachedCallHeatmapPoints = Array.isArray(callResult.value) ? callResult.value : [];
-            } else {
-                console.error('Error fetching call heatmap:', callResult.reason);
             }
 
-            redrawCachedHeatmaps();
-        }
-
-        function redrawCachedHeatmaps() {
-            renderActivityHeatmap(cachedHeatmapPoints);
-            renderCallHeatmap(cachedCallHeatmapPoints);
+            renderUnifiedHeatmap();
+            if (selectedDayKey) {
+                renderDayInspector();
+            }
         }
 
         function refreshThemeDependentVisuals() {
-            applyChartTheme(historyChart, 'history');
-            applyChartTheme(keysChart, 'keys');
-            applyChartTheme(callAppsChart, 'callApps');
-            applyChartTheme(callDailyChart, 'callDaily');
-            redrawCachedHeatmaps();
+            applyAllChartThemes();
+            renderUnifiedHeatmap();
         }
+
+        /* UI Control Event Listeners */
+        function syncRangeButtons() {
+            rangeButtons.forEach((button) => {
+                const active = button.dataset.range === currentRange;
+                button.classList.toggle('is-active', active);
+                button.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+        }
+
+        function setRange(range) {
+            if (!RANGE_META[range] || range === currentRange) return;
+            currentRange = range;
+            requestGeneration += 1;
+            if (statsAbortController) statsAbortController.abort();
+            if (vcStatsAbortController) vcStatsAbortController.abort();
+            syncRangeButtons();
+            updateWindowSummary();
+            renderUnifiedHeatmap();
+            fetchStats();
+            fetchVideoCallStats(true);
+        }
+
+        rangeButtons.forEach((button) => {
+            button.addEventListener('click', () => setRange(button.dataset.range));
+        });
+
+        themeButtons.forEach((button) => {
+            button.addEventListener('click', () => applyTheme(button.dataset.themeOpt, true));
+        });
+
+        layerButtons.forEach((button) => {
+            button.addEventListener('click', () => {
+                heatmapLayer = button.dataset.layer || 'combined';
+                layerButtons.forEach((b) => {
+                    const active = b === button;
+                    b.classList.toggle('is-active', active);
+                    b.setAttribute('aria-pressed', active ? 'true' : 'false');
+                });
+                renderUnifiedHeatmap();
+            });
+        });
+
+        keyFilterButtons.forEach((button) => {
+            button.addEventListener('click', () => {
+                keyFilter = button.dataset.keyFilter || 'all';
+                keyFilterButtons.forEach((b) => {
+                    const active = b === button;
+                    b.classList.toggle('is-active', active);
+                    b.setAttribute('aria-pressed', active ? 'true' : 'false');
+                });
+                renderTopKeys(lastStatsData);
+            });
+        });
+
+        window.addEventListener('storage', (ev) => {
+            if (ev.key === THEME_STORAGE_KEY) {
+                applyTheme(ev.newValue || 'system', false);
+            }
+        });
 
         window.addEventListener('resize', () => {
             if (resizeRedrawTimer !== null) {
@@ -1569,15 +3130,23 @@
             }
             resizeRedrawTimer = setTimeout(() => {
                 resizeRedrawTimer = null;
-                redrawCachedHeatmaps();
-            }, 120);
+                renderUnifiedHeatmap();
+            }, 100);
         });
 
         const colorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
         if (typeof colorSchemeQuery.addEventListener === 'function') {
-            colorSchemeQuery.addEventListener('change', refreshThemeDependentVisuals);
+            colorSchemeQuery.addEventListener('change', () => {
+                if (currentTheme === 'system') {
+                    refreshThemeDependentVisuals();
+                }
+            });
         } else if (typeof colorSchemeQuery.addListener === 'function') {
-            colorSchemeQuery.addListener(refreshThemeDependentVisuals);
+            colorSchemeQuery.addListener(() => {
+                if (currentTheme === 'system') {
+                    refreshThemeDependentVisuals();
+                }
+            });
         }
 
         document.addEventListener('visibilitychange', () => {
@@ -1588,15 +3157,21 @@
             }
         });
 
-        updateRangeSummary();
+        /* Boot */
+        applyTheme(readStoredTheme(), false);
+        syncRangeButtons();
+        updateWindowSummary();
+        renderUnifiedHeatmap();
         fetchStats();
-        fetchVideoCallStats();
+        fetchVideoCallStats(true);
         refreshHeatmaps();
+
         setInterval(() => {
             if (document.visibilityState === 'hidden') return;
             fetchStats();
             fetchVideoCallStats();
         }, 5000);
+
         setInterval(() => {
             if (document.visibilityState === 'hidden') return;
             refreshHeatmaps();
