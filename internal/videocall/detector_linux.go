@@ -3,18 +3,13 @@
 package videocall
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 )
-
-// isCameraActive checks if any camera device is currently in use on Linux.
-func isCameraActive() bool {
-	cameraActive, _, _ := defaultDetectCallState()
-	return cameraActive
-}
 
 func defaultDetectCallState() (bool, bool, []string) {
 	seen := make(map[string]bool)
@@ -30,7 +25,10 @@ func defaultDetectCallState() (bool, bool, []string) {
 	cameraActive := false
 
 	// PipeWire: one dump gives both active video state and application names.
-	if output, err := exec.Command("pw-dump").Output(); err == nil {
+	pwCtx, pwCancel := context.WithTimeout(context.Background(), subprocessTimeout)
+	output, err := exec.CommandContext(pwCtx, "pw-dump").Output()
+	pwCancel()
+	if err == nil {
 		data := string(output)
 		if strings.Contains(data, `"Stream/Input/Video"`) {
 			cameraActive = true
@@ -60,20 +58,6 @@ func defaultDetectCallState() (bool, bool, []string) {
 	}
 
 	return cameraActive, micActive, callApps
-}
-
-// isMicrophoneActive checks if any microphone is currently in use on Linux
-func isMicrophoneActive() bool {
-	_, micActive, _ := defaultDetectCallState()
-	return micActive
-}
-
-// getCameraUsers returns a list of apps currently in a video call.
-// It checks both camera device usage and microphone usage (via PulseAudio/
-// PipeWire) because browser-based calls like Google Meet may only use the mic.
-func getCameraUsers() []string {
-	_, _, users := defaultDetectCallState()
-	return users
 }
 
 func scanProcVideoUsers() ([]string, bool) {
@@ -130,48 +114,19 @@ func readProcComm(pid string) string {
 	return strings.TrimSpace(string(data))
 }
 
-// getMicrophoneUsers returns a list of process names currently using the microphone
-func getMicrophoneUsers() []string {
-	users, _ := pulseAudioMicrophoneUsers()
-	return users
-}
-
 func pulseAudioMicrophoneUsers() ([]string, bool) {
-	result := make([]string, 0)
-	seen := make(map[string]bool)
-	active := false
+	ctx, cancel := context.WithTimeout(context.Background(), subprocessTimeout)
+	defer cancel()
 
-	// Try PulseAudio - parse source-outputs for application.name
-	cmd := exec.Command("pactl", "list", "source-outputs")
-	output, err := cmd.Output()
-	if err == nil {
-		lines := strings.Split(string(output), "\n")
-		for _, line := range lines {
-			if strings.Contains(line, "Source Output #") {
-				active = true
-			}
-			if strings.Contains(line, "application.name") {
-				// Extract app name from: application.name = "Firefox"
-				parts := strings.SplitN(line, "=", 2)
-				if len(parts) == 2 {
-					appName := strings.Trim(strings.TrimSpace(parts[1]), "\"")
-					mapped := mapLinuxProcessToApp(appName)
-					if mapped != "" && !seen[mapped] {
-						seen[mapped] = true
-						result = append(result, mapped)
-					}
-				}
-			}
-		}
+	output, err := exec.CommandContext(ctx, "pactl", "list", "source-outputs").Output()
+	if err != nil {
+		return make([]string, 0), false
 	}
-
-	return result, active
+	return parseSourceOutputs(string(output))
 }
 
 func alsaMicrophoneActive() bool {
-	cmd := exec.Command("fuser", "-v", "/dev/snd/*")
-	output, _ := cmd.CombinedOutput()
-	return len(output) > 0 && !strings.Contains(string(output), "No such file")
+	return alsaMicrophoneActiveAt("/proc/asound")
 }
 
 // parsePipeWireVideoUsers extracts app names from pw-dump JSON output by
@@ -211,43 +166,4 @@ func parsePipeWireVideoUsers(data string) []string {
 		}
 	}
 	return result
-}
-
-// mapLinuxProcessToApp maps Linux process names to user-friendly app names
-func mapLinuxProcessToApp(proc string) string {
-	procLower := strings.ToLower(proc)
-
-	switch {
-	// Browsers
-	case strings.Contains(procLower, "brave"):
-		return "Brave"
-	case strings.Contains(procLower, "chrome") || strings.Contains(procLower, "chromium"):
-		return "Chrome"
-	case strings.Contains(procLower, "firefox"):
-		return "Firefox"
-	case strings.Contains(procLower, "edge"):
-		return "Edge"
-
-	// Video call apps
-	case strings.Contains(procLower, "zoom"):
-		return "Zoom"
-	case strings.Contains(procLower, "teams"):
-		return "Teams"
-	case strings.Contains(procLower, "slack"):
-		return "Slack"
-	case strings.Contains(procLower, "discord"):
-		return "Discord"
-	case strings.Contains(procLower, "skype"):
-		return "Skype"
-	case strings.Contains(procLower, "webex"):
-		return "Webex"
-
-	// System processes to ignore
-	case procLower == "pulseaudio" || procLower == "pipewire" ||
-		procLower == "wireplumber" || procLower == "":
-		return ""
-
-	default:
-		return proc
-	}
 }

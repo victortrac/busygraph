@@ -68,6 +68,23 @@ var keycodeMap = map[evdev.EvCode]string{
 	evdev.KEY_DOWN:     "[DOWN]",
 	evdev.KEY_LEFT:     "[LEFT]",
 	evdev.KEY_RIGHT:    "[RIGHT]",
+
+	evdev.KEY_KP0:        "0",
+	evdev.KEY_KP1:        "1",
+	evdev.KEY_KP2:        "2",
+	evdev.KEY_KP3:        "3",
+	evdev.KEY_KP4:        "4",
+	evdev.KEY_KP5:        "5",
+	evdev.KEY_KP6:        "6",
+	evdev.KEY_KP7:        "7",
+	evdev.KEY_KP8:        "8",
+	evdev.KEY_KP9:        "9",
+	evdev.KEY_KPENTER:    "[ENTER]",
+	evdev.KEY_KPPLUS:     "+",
+	evdev.KEY_KPMINUS:    "-",
+	evdev.KEY_KPASTERISK: "*",
+	evdev.KEY_KPSLASH:    "/",
+	evdev.KEY_KPDOT:      ".",
 }
 
 type deviceKind int
@@ -132,22 +149,79 @@ func Start(t *tracker.Tracker) {
 
 func (c *inputCapture) run(t activityTracker) {
 	log.Println("Starting evdev input capture with device discovery...")
-	ticker := time.NewTicker(2 * time.Second)
-	defer ticker.Stop()
 	defer c.closeDevices()
+
+	notifyCh, cleanupNotify, fallbackInterval := c.startWatcher()
+	defer cleanupNotify()
+
+	ticker := time.NewTicker(fallbackInterval)
+	defer ticker.Stop()
+
+	c.scan(t)
+
 	for {
 		select {
 		case <-c.done:
 			return
-		default:
-		}
-		c.scan(t)
-		select {
-		case <-c.done:
-			return
+		case <-notifyCh:
+			// Coalesce rapid device-node create + udev permission bursts.
+			timer := time.NewTimer(10 * time.Millisecond)
+			select {
+			case <-c.done:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			select {
+			case <-notifyCh:
+			default:
+			}
+			c.scan(t)
 		case <-ticker.C:
+			c.scan(t)
 		}
 	}
+}
+
+func (c *inputCapture) startWatcher() (<-chan struct{}, func(), time.Duration) {
+	fd, err := syscall.InotifyInit1(syscall.IN_CLOEXEC | syscall.IN_NONBLOCK)
+	if err != nil {
+		log.Printf("inotify init failed, falling back to polling: %v", err)
+		return nil, func() {}, 2 * time.Second
+	}
+	const mask = syscall.IN_CREATE | syscall.IN_ATTRIB | syscall.IN_MOVED_TO | syscall.IN_DELETE
+	if _, err := syscall.InotifyAddWatch(fd, c.dir, mask); err != nil {
+		_ = syscall.Close(fd)
+		log.Printf("inotify watch on %s failed, falling back to polling: %v", c.dir, err)
+		return nil, func() {}, 2 * time.Second
+	}
+
+	f := os.NewFile(uintptr(fd), "inotify")
+	notifyCh := make(chan struct{}, 1)
+	var readerWG sync.WaitGroup
+	readerWG.Add(1)
+	go func() {
+		defer readerWG.Done()
+		buf := make([]byte, 4096)
+		for {
+			n, err := f.Read(buf)
+			if n > 0 {
+				select {
+				case notifyCh <- struct{}{}:
+				default:
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	cleanup := func() {
+		_ = f.Close()
+		readerWG.Wait()
+	}
+	return notifyCh, cleanup, 30 * time.Second
 }
 
 // scan compares file identities as event numbers can be reused on reconnect.
@@ -262,8 +336,8 @@ func classifyDevice(dev inputDevice) deviceKind {
 		if codeSet[evdev.KEY_A] {
 			kind |= kindKeyboard
 		}
-		// Mouse: has mouse buttons
-		if codeSet[evdev.BTN_LEFT] && hasType(evdev.EV_REL) {
+		// Mouse / touchpad: has mouse or touch buttons and relative or absolute axes
+		if (codeSet[evdev.BTN_LEFT] || codeSet[evdev.BTN_TOUCH]) && (hasType(evdev.EV_REL) || hasType(evdev.EV_ABS)) {
 			kind |= kindMouse
 		}
 	}
@@ -276,6 +350,19 @@ func readLoop(dev inputDevice, kind deviceKind, t activityTracker) error {
 	// Per-SYN-frame accumulators for relative mouse movement.
 	var dx, dy int32
 
+	// Touchpad absolute-position tracking across consecutive active-touch frames.
+	var (
+		btnTouch           bool
+		currentSlot        int32
+		activeSlots        = make(map[int32]bool)
+		resetAbs           bool
+		hasAbsX, hasAbsY   bool
+		lastAbsX, lastAbsY int32
+		gotAbsX, gotAbsY   bool
+		frameAbsX          int32
+		frameAbsY          int32
+	)
+
 	for {
 		ev, err := dev.ReadOne()
 		if err != nil {
@@ -284,6 +371,19 @@ func readLoop(dev inputDevice, kind deviceKind, t activityTracker) error {
 
 		switch ev.Type {
 		case evdev.EV_KEY:
+			if kind&kindMouse != 0 && ev.Code == evdev.BTN_TOUCH {
+				switch ev.Value {
+				case 1:
+					btnTouch = true
+					resetAbs = true
+				case 0:
+					btnTouch = false
+					clear(activeSlots)
+					resetAbs = true
+				}
+				continue
+			}
+
 			if ev.Value != 1 { // only key press, not repeat (2) or release (0)
 				continue
 			}
@@ -314,15 +414,62 @@ func readLoop(dev inputDevice, kind deviceKind, t activityTracker) error {
 				dx += ev.Value
 			case evdev.REL_Y:
 				dy += ev.Value
-			case evdev.REL_WHEEL:
+			case evdev.REL_WHEEL, evdev.REL_HWHEEL:
 				t.TrackMouseScroll(int16(ev.Value))
+			}
+
+		case evdev.EV_ABS:
+			if kind&kindMouse == 0 {
+				continue
+			}
+			switch ev.Code {
+			case evdev.ABS_MT_SLOT:
+				currentSlot = ev.Value
+			case evdev.ABS_MT_TRACKING_ID:
+				if ev.Value >= 0 {
+					activeSlots[currentSlot] = true
+				} else {
+					delete(activeSlots, currentSlot)
+				}
+				resetAbs = true
+			case evdev.ABS_X:
+				frameAbsX = ev.Value
+				gotAbsX = true
+			case evdev.ABS_Y:
+				frameAbsY = ev.Value
+				gotAbsY = true
 			}
 
 		case evdev.EV_SYN:
 			// SYN_REPORT marks the end of an input frame.
-			if ev.Code == 0 && (dx != 0 || dy != 0) {
-				t.TrackMouseDelta(dx, dy)
-				dx, dy = 0, 0
+			if ev.Code == evdev.SYN_REPORT {
+				touchHeld := btnTouch || len(activeSlots) > 0
+				if resetAbs || !touchHeld {
+					hasAbsX, hasAbsY = false, false
+				}
+				if touchHeld {
+					if gotAbsX {
+						if !resetAbs && hasAbsX {
+							dx += frameAbsX - lastAbsX
+						}
+						lastAbsX = frameAbsX
+						hasAbsX = true
+					}
+					if gotAbsY {
+						if !resetAbs && hasAbsY {
+							dy += frameAbsY - lastAbsY
+						}
+						lastAbsY = frameAbsY
+						hasAbsY = true
+					}
+				}
+				resetAbs = false
+				gotAbsX, gotAbsY = false, false
+
+				if dx != 0 || dy != 0 {
+					t.TrackMouseDelta(dx, dy)
+					dx, dy = 0, 0
+				}
 			}
 		}
 	}

@@ -17,25 +17,8 @@ func Start(t *tracker.Tracker) {
 
 	for ev := range evChan {
 		if ev.Kind == gohook.KeyDown { // key press
-			// log.Println("Key pressed") // Debugging, can be noisy
-			key := gohook.RawcodetoKeychar(ev.Rawcode)
-			switch key {
-			case "\r", "\n":
-				key = "[ENTER]"
-			case "\t":
-				key = "[TAB]"
-			case "\b":
-				key = "[BACKSPACE]"
-			case " ":
-				key = "[SPACE]"
-			case "\x1b":
-				key = "[ESC]"
-			case "":
-				continue
-			}
-
-			// Filter out other control characters
-			if len(key) == 1 && key[0] < 32 {
+			key := normalizeDarwinKey(ev.Rawcode, gohook.RawcodetoKeychar(ev.Rawcode))
+			if key == "" {
 				continue
 			}
 

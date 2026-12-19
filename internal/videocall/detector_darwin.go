@@ -172,6 +172,7 @@ int isMicrophoneInUse() {
 import "C"
 
 import (
+	"context"
 	"os/exec"
 	"strings"
 )
@@ -189,27 +190,19 @@ func isMicrophoneActive() bool {
 func defaultDetectCallState() (bool, bool, []string) {
 	cameraActive := isCameraActive()
 	micActive := isMicrophoneActive()
-	callApps := getCameraUsers()
+	callApps := detectCallApps(cameraActive || micActive)
 	return cameraActive, micActive, callApps
 }
 
-// getCameraUsers returns a list of apps currently using the camera
-func getCameraUsers() []string {
-	// Check for browser-based calls first (most accurate)
-	if browserCall := detectBrowserCall(); browserCall != "" {
-		return []string{browserCall}
+// detectCallApps identifies active call apps while avoiding AppleEvents/osascript
+// when both camera and microphone are inactive.
+func detectCallApps(mediaActive bool) []string {
+	if mediaActive {
+		if browserCall := detectBrowserCall(); browserCall != "" {
+			return []string{browserCall}
+		}
 	}
-	// Fall back to detecting native video call apps
-	return detectNativeCallApps()
-}
-
-// getMicrophoneUsers returns a list of apps currently using the microphone
-func getMicrophoneUsers() []string {
-	// Same logic as camera - browser calls or native apps
-	if browserCall := detectBrowserCall(); browserCall != "" {
-		return []string{browserCall}
-	}
-	return detectNativeCallApps()
+	return detectNativeCallApps(mediaActive)
 }
 
 // detectBrowserCall checks browser tabs for video call URLs
@@ -253,8 +246,9 @@ func detectBrowserCall() string {
 	}
 
 	for _, browser := range browsers {
-		cmd := exec.Command("osascript", "-e", browser.script)
-		output, err := cmd.Output()
+		ctx, cancel := context.WithTimeout(context.Background(), subprocessTimeout)
+		output, err := exec.CommandContext(ctx, "osascript", "-e", browser.script).Output()
+		cancel()
 		if err != nil {
 			continue
 		}
@@ -268,45 +262,18 @@ func detectBrowserCall() string {
 	return ""
 }
 
-// isVideoCallURL checks if a URL is a known video call service
-func isVideoCallURL(url string) bool {
-	url = strings.ToLower(url)
-
-	// Google Meet
-	if strings.Contains(url, "meet.google.com/") {
-		return true
-	}
-	// Zoom web client
-	if strings.Contains(url, "zoom.us/j/") || strings.Contains(url, "zoom.us/wc/") {
-		return true
-	}
-	// Microsoft Teams
-	if strings.Contains(url, "teams.microsoft.com/") && strings.Contains(url, "meeting") {
-		return true
-	}
-	// Webex
-	if strings.Contains(url, "webex.com/meet/") || strings.Contains(url, "webex.com/join/") {
-		return true
-	}
-	// Slack huddle (in browser)
-	if strings.Contains(url, "slack.com/") && strings.Contains(url, "huddle") {
-		return true
-	}
-	// Discord (web)
-	if strings.Contains(url, "discord.com/channels/") {
-		return true
-	}
-
-	return false
-}
-
-// detectNativeCallApps detects native video call apps that are in a call
-func detectNativeCallApps() []string {
+// detectNativeCallApps detects native video call apps that are in a call.
+// Window checks using osascript are only run when mediaActive is true.
+func detectNativeCallApps(mediaActive bool) []string {
 	var result []string
 
 	// Check for Zoom call process (CptHost only runs during active calls)
 	if isProcessRunning("CptHost") {
 		result = append(result, "Zoom")
+	}
+
+	if !mediaActive {
+		return result
 	}
 
 	// Check for FaceTime call - avconferenced is always running, so check for active FaceTime window
@@ -337,8 +304,9 @@ func detectNativeCallApps() []string {
 
 // isProcessRunning checks if a process with the given name is running
 func isProcessRunning(name string) bool {
-	cmd := exec.Command("pgrep", "-x", name)
-	return cmd.Run() == nil
+	ctx, cancel := context.WithTimeout(context.Background(), subprocessTimeout)
+	defer cancel()
+	return exec.CommandContext(ctx, "pgrep", "-x", name).Run() == nil
 }
 
 // hasWindowWithTitle checks if an app has a window containing the given text
@@ -363,84 +331,11 @@ func hasWindowWithTitle(appName, titleContains string) bool {
 		end tell`
 	}
 
-	cmd := exec.Command("osascript", "-e", script)
-	output, err := cmd.Output()
+	ctx, cancel := context.WithTimeout(context.Background(), subprocessTimeout)
+	defer cancel()
+	output, err := exec.CommandContext(ctx, "osascript", "-e", script).Output()
 	if err != nil {
 		return false
 	}
 	return strings.TrimSpace(string(output)) == "true"
-}
-
-// parseProcessList parses newline-separated process names and returns unique app names
-func parseProcessList(output string) []string {
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	seen := make(map[string]bool)
-	result := make([]string, 0)
-
-	for _, line := range lines {
-		proc := strings.TrimSpace(line)
-		if proc == "" {
-			continue
-		}
-
-		// Map to friendly app name
-		appName := mapDarwinProcessToApp(proc)
-		if appName != "" && !seen[appName] {
-			seen[appName] = true
-			result = append(result, appName)
-		}
-	}
-
-	return result
-}
-
-// mapDarwinProcessToApp maps macOS process names to user-friendly app names
-func mapDarwinProcessToApp(proc string) string {
-	// Normalize: remove path components, keep just process name
-	if idx := strings.LastIndex(proc, "/"); idx != -1 {
-		proc = proc[idx+1:]
-	}
-
-	// Map known processes
-	switch {
-	// Browsers
-	case strings.Contains(proc, "Brave"):
-		return "Brave"
-	case strings.Contains(proc, "Google Chrome") || proc == "Chrome":
-		return "Chrome"
-	case strings.Contains(proc, "Firefox"):
-		return "Firefox"
-	case strings.Contains(proc, "Safari"):
-		return "Safari"
-	case strings.Contains(proc, "Arc"):
-		return "Arc"
-	case strings.Contains(proc, "Microsoft Edge") || strings.Contains(proc, "Edge"):
-		return "Edge"
-
-	// Video call apps
-	case strings.Contains(proc, "zoom") || proc == "zoom.us" || proc == "CptHost":
-		return "Zoom"
-	case strings.Contains(proc, "Teams") || strings.Contains(proc, "MSTeams"):
-		return "Teams"
-	case strings.Contains(proc, "Slack"):
-		return "Slack"
-	case strings.Contains(proc, "Discord"):
-		return "Discord"
-	case strings.Contains(proc, "FaceTime") || proc == "avconferenced":
-		return "FaceTime"
-	case strings.Contains(proc, "Skype"):
-		return "Skype"
-	case strings.Contains(proc, "Webex") || strings.Contains(proc, "webex"):
-		return "Webex"
-
-	// System processes to ignore
-	case proc == "kernel_task" || proc == "WindowServer" || proc == "coreaudiod" ||
-		proc == "audiod" || proc == "lsof" || proc == "appleh13camerad" ||
-		proc == "VDCAssistant" || proc == "AppleCameraAssistant":
-		return ""
-
-	default:
-		// Return the process name as-is if we don't recognize it
-		return proc
-	}
 }
