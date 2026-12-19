@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,11 +31,14 @@ var (
 	isMini     = flag.Bool("mini", false, "Start in mini dashboard mode")
 	listenAddr = flag.String("addr", "127.0.0.1:2112", "HTTP listen address")
 
-	appMu    sync.Mutex
-	appTrack *tracker.Tracker
-	appVC    videocall.Detector
-	quitOnce sync.Once
-	quitCh   = make(chan struct{})
+	appMu       sync.Mutex
+	appSrv      *http.Server
+	appTrack    *tracker.Tracker
+	appVC       videocall.Detector
+	appHookDone chan struct{}
+	appWG       sync.WaitGroup
+	quitOnce    sync.Once
+	quitCh      = make(chan struct{})
 )
 
 func main() {
@@ -79,24 +83,35 @@ func onReady() {
 	})
 	vc.Start(5 * time.Second)
 
+	addr := *listenAddr
+	srv := server.NewServer(addr, t, vc)
+	hookDone := make(chan struct{})
+
 	appMu.Lock()
+	appSrv = srv
 	appTrack = t
 	appVC = vc
+	appHookDone = hookDone
 	appMu.Unlock()
 
 	// Start hook in a goroutine
 	go func() {
+		defer close(hookDone)
 		hook.Start(t)
 	}()
 
-	// Start metrics server in a goroutine
-	addr := *listenAddr
+	// Start metrics and dashboard server in a goroutine
 	go func() {
-		server.Start(addr, t, vc)
+		log.Printf("Starting metrics server on %s", addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("Error starting server: %v", err)
+		}
 	}()
 
 	// Update stats in menu periodically
+	appWG.Add(1)
 	go func() {
+		defer appWG.Done()
 		updateMenuStats(t, mKeysLast24h, mKPM, mMouse)
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
@@ -435,15 +450,56 @@ func onExit() {
 	})
 
 	appMu.Lock()
+	srv := appSrv
 	vc := appVC
 	t := appTrack
+	hookDone := appHookDone
+	appSrv = nil
+	appVC = nil
+	appTrack = nil
+	appHookDone = nil
 	appMu.Unlock()
+
+	shutdownComponents(srv, vc, hook.Stop, hookDone, &appWG, t)
+}
+
+func shutdownComponents(
+	srv *http.Server,
+	vc videocall.Detector,
+	stopHook func(),
+	hookDone <-chan struct{},
+	wg *sync.WaitGroup,
+	t *tracker.Tracker,
+) {
+	if srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		if err := srv.Shutdown(ctx); err != nil {
+			log.Printf("Error shutting down server: %v", err)
+		}
+		cancel()
+	}
 
 	if vc != nil {
 		vc.Stop()
 	}
-	hook.Stop()
+
+	if stopHook != nil {
+		stopHook()
+	}
+	if hookDone != nil {
+		select {
+		case <-hookDone:
+		case <-time.After(2 * time.Second):
+		}
+	}
+
+	if wg != nil {
+		wg.Wait()
+	}
+
 	if t != nil {
-		t.Flush()
+		if err := t.Close(); err != nil {
+			log.Printf("Error closing tracker: %v", err)
+		}
 	}
 }

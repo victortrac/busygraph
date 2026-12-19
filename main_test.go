@@ -2,14 +2,28 @@ package main
 
 import (
 	"bufio"
+	"context"
+	"database/sql"
+	"errors"
 	"flag"
+	"io"
 	"math"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/victortrac/busygraph/internal/server"
+	"github.com/victortrac/busygraph/internal/tracker"
+	"github.com/victortrac/busygraph/internal/videocall"
 )
 
 func TestFormatNumber(t *testing.T) {
@@ -272,5 +286,162 @@ func TestMiniLockSubprocessAutoReleaseOnKill(t *testing.T) {
 	}
 	if running || pid != 0 {
 		t.Fatalf("probeMiniLock after SIGKILL = (%v, %d), want (false, 0)", running, pid)
+	}
+}
+
+type testPipeListener struct {
+	ch     chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newTestPipeListener() *testPipeListener {
+	return &testPipeListener{
+		ch:     make(chan net.Conn),
+		closed: make(chan struct{}),
+	}
+}
+
+func (l *testPipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.ch:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *testPipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *testPipeListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 2112}
+}
+
+func (l *testPipeListener) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	c1, c2 := net.Pipe()
+	select {
+	case l.ch <- c1:
+		return c2, nil
+	case <-l.closed:
+		_ = c1.Close()
+		_ = c2.Close()
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		_ = c1.Close()
+		_ = c2.Close()
+		return nil, ctx.Err()
+	}
+}
+
+type fakeLifecycleDetector struct {
+	mu      sync.Mutex
+	stopped bool
+}
+
+func (d *fakeLifecycleDetector) Start(_ time.Duration)                 {}
+func (d *fakeLifecycleDetector) Stop()                                 { d.mu.Lock(); d.stopped = true; d.mu.Unlock() }
+func (d *fakeLifecycleDetector) GetState() videocall.CallState         { return videocall.CallState{} }
+func (d *fakeLifecycleDetector) IsInCall() bool                        { return false }
+func (d *fakeLifecycleDetector) SetCallback(_ videocall.StateCallback) {}
+
+func TestShutdownComponentsFlushesAndCloses(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", dataDir)
+
+	tr := tracker.NewTracker()
+	t.Cleanup(func() { _ = tr.Close() })
+
+	vc := &fakeLifecycleDetector{}
+	srv := server.NewServer("127.0.0.1:2112", tr, vc)
+	ln := newTestPipeListener()
+
+	serveErrCh := make(chan error, 1)
+	go func() {
+		serveErrCh <- srv.Serve(ln)
+	}()
+
+	httpTr := &http.Transport{DialContext: ln.DialContext}
+	defer httpTr.CloseIdleConnections()
+	client := &http.Client{
+		Transport: httpTr,
+	}
+	resp, err := client.Get("http://127.0.0.1:2112/metrics")
+	if err != nil {
+		t.Fatalf("GET /metrics: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /metrics status = %d, want 200", resp.StatusCode)
+	}
+
+	// Buffer keystrokes and mouse events in memory WITHOUT manually calling tr.Flush().
+	tr.Increment("a")
+	tr.Increment("b")
+	tr.TrackMouseDelta(3, 4) // distance = 5
+	tr.TrackMouseClick("left")
+
+	hookDone := make(chan struct{})
+	var hookStopped bool
+	stopHook := func() {
+		hookStopped = true
+		close(hookDone)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+	}()
+
+	shutdownComponents(srv, vc, stopHook, hookDone, &wg, tr)
+
+	if serveErr := <-serveErrCh; !errors.Is(serveErr, http.ErrServerClosed) {
+		t.Fatalf("srv.Serve returned %v, want http.ErrServerClosed", serveErr)
+	}
+	if !vc.stopped {
+		t.Fatal("expected videocall detector Stop() to be called")
+	}
+	if !hookStopped {
+		t.Fatal("expected stopHook to be called")
+	}
+
+	// Open the SQLite file directly to verify tr.Close() flushed buffered keystrokes & mouse metrics.
+	hostname, err := os.Hostname()
+	if err != nil {
+		t.Fatalf("os.Hostname: %v", err)
+	}
+	dbPath := filepath.Join(dataDir, "busygraph", hostname+".db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("sql.Open(%s): %v", dbPath, err)
+	}
+	defer db.Close()
+
+	var totalKeys int
+	if err := db.QueryRow(`SELECT COALESCE(SUM(count), 0) FROM keystrokes`).Scan(&totalKeys); err != nil {
+		t.Fatalf("query persisted keystrokes: %v", err)
+	}
+	if totalKeys != 2 {
+		t.Fatalf("persisted keystrokes after shutdown = %d, want 2", totalKeys)
+	}
+
+	var dist float64
+	if err := db.QueryRow(`SELECT COALESCE(SUM(value), 0) FROM mouse_metrics WHERE metric_name = 'distance'`).Scan(&dist); err != nil {
+		t.Fatalf("query persisted mouse distance: %v", err)
+	}
+	if dist != 5 {
+		t.Fatalf("persisted mouse distance after shutdown = %v, want 5", dist)
+	}
+
+	var leftClicks float64
+	if err := db.QueryRow(`SELECT COALESCE(SUM(value), 0) FROM mouse_metrics WHERE metric_name = 'clicks_left'`).Scan(&leftClicks); err != nil {
+		t.Fatalf("query persisted left clicks: %v", err)
+	}
+	if leftClicks != 1 {
+		t.Fatalf("persisted left clicks after shutdown = %v, want 1", leftClicks)
 	}
 }

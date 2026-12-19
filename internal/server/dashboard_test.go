@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -310,8 +311,10 @@ func TestNewServerServeAndGracefulShutdown(t *testing.T) {
 		errCh <- srv.Serve(ln)
 	}()
 
+	tr := &http.Transport{DialContext: ln.DialContext}
+	defer tr.CloseIdleConnections()
 	client := &http.Client{
-		Transport: &http.Transport{DialContext: ln.DialContext},
+		Transport: tr,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
@@ -322,6 +325,7 @@ func TestNewServerServeAndGracefulShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /: %v", err)
 	}
+	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("GET / status = %d, want %d", resp.StatusCode, http.StatusFound)
@@ -337,6 +341,7 @@ func TestNewServerServeAndGracefulShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET with foreign Host: %v", err)
 	}
+	_, _ = io.Copy(io.Discard, rebindResp.Body)
 	_ = rebindResp.Body.Close()
 	if rebindResp.StatusCode != http.StatusForbidden {
 		t.Fatalf("foreign Host status = %d, want %d", rebindResp.StatusCode, http.StatusForbidden)
