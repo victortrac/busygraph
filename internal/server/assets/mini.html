@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>BusyGraph Quick Stats</title>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="/assets/charts.js"></script>
     <style>
         :root {
             color-scheme: light;
@@ -16,7 +16,7 @@
             --border: #d6dde8;
             --text: #121923;
             --muted: #566477;
-            --subtle: #7e8ba0;
+            --subtle: #55657a;
             --shadow: 0 18px 42px rgba(15, 23, 36, 0.08);
             --accent-keyboard: #356fe4;
             --accent-keyboard-fill: rgba(53, 111, 228, 0.16);
@@ -33,7 +33,7 @@
                 --border: #2b3746;
                 --text: #edf2fa;
                 --muted: #a9b4c6;
-                --subtle: #7c899f;
+                --subtle: #8694ab;
                 --shadow: 0 22px 48px rgba(0, 0, 0, 0.34);
                 --accent-keyboard: #81a9ff;
                 --accent-keyboard-fill: rgba(129, 169, 255, 0.18);
@@ -238,7 +238,7 @@
 </head>
 
 <body data-theme="system">
-    <div class="mini-shell">
+    <main class="mini-shell">
         <section class="mini-panel">
             <header class="mini-header">
                 <div>
@@ -260,7 +260,7 @@
             <section class="chart-card">
                 <p class="chart-title">Last 30 Minutes</p>
                 <div class="chart-wrapper">
-                    <canvas id="miniChart"></canvas>
+                    <canvas id="miniChart" role="img" aria-label="Keystrokes per minute over the last 30 minutes"></canvas>
                 </div>
             </section>
 
@@ -281,7 +281,7 @@
 
             <div class="mini-footer">A compact instrument view aligned with the full BusyGraph dashboard.</div>
         </section>
-    </div>
+    </main>
 
     <script>
         function themePalette() {
@@ -374,18 +374,36 @@
             chart.update('none');
         }
 
+        let miniAbortController = null;
+
         async function fetchStats() {
+            if (miniAbortController) {
+                miniAbortController.abort();
+            }
+            const controller = new AbortController();
+            miniAbortController = controller;
+
             try {
-                const response = await fetch('/api/stats?range=1h');
+                const response = await fetch('/api/stats?range=1h', {
+                    signal: controller.signal,
+                });
+                if (response.ok === false) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
                 const data = await response.json();
+                if (controller.signal.aborted) {
+                    return;
+                }
 
                 let currentKPM = 0;
-                if (data.history && data.history.length > 0) {
-                    for (let i = data.history.length - 1; i >= 0; i--) {
-                        if (data.history[i].count > 0) {
-                            currentKPM = data.history[i].count;
-                            break;
-                        }
+                if (Array.isArray(data.history) && data.history.length > 0) {
+                    const recent = data.history.slice(-2);
+                    const latest = recent[recent.length - 1];
+                    const previous = recent.length > 1 ? recent[0] : null;
+                    if (latest && latest.count > 0) {
+                        currentKPM = latest.count;
+                    } else if (previous && previous.count > 0) {
+                        currentKPM = previous.count;
                     }
                 }
 
@@ -394,7 +412,7 @@
                 document.getElementById('maxKPM').textContent = data.kpm.max.toLocaleString();
                 document.getElementById('avgKPM').textContent = data.kpm.avg.toFixed(1);
 
-                const last30 = data.history.slice(-30);
+                const last30 = (data.history || []).slice(-30);
                 chart.data.labels = last30.map(point => {
                     const date = new Date(point.time * 1000);
                     return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -405,6 +423,9 @@
                 document.getElementById('lastUpdate').textContent =
                     new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
             } catch (error) {
+                if (error && error.name === 'AbortError') {
+                    return;
+                }
                 console.error('Error fetching stats:', error);
                 document.getElementById('lastUpdate').textContent = 'Update failed';
             }
@@ -417,8 +438,17 @@
             colorSchemeQuery.addListener(applyChartTheme);
         }
 
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                fetchStats();
+            }
+        });
+
         fetchStats();
-        setInterval(fetchStats, 5000);
+        setInterval(() => {
+            if (document.visibilityState === 'hidden') return;
+            fetchStats();
+        }, 5000);
     </script>
 </body>
 

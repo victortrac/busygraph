@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>BusyGraph Dashboard</title>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="/assets/charts.js"></script>
     <style>
         :root {
             color-scheme: light;
@@ -18,7 +18,7 @@
             --border: #d6dde8;
             --text: #121923;
             --muted: #566477;
-            --subtle: #7e8ba0;
+            --subtle: #55657a;
             --shadow: 0 20px 48px rgba(15, 23, 36, 0.08);
             --accent-keyboard: #356fe4;
             --accent-keyboard-fill: rgba(53, 111, 228, 0.16);
@@ -54,7 +54,7 @@
                 --border: #2b3746;
                 --text: #edf2fa;
                 --muted: #a9b4c6;
-                --subtle: #7c899f;
+                --subtle: #8694ab;
                 --shadow: 0 24px 54px rgba(0, 0, 0, 0.34);
                 --accent-keyboard: #81a9ff;
                 --accent-keyboard-fill: rgba(129, 169, 255, 0.18);
@@ -187,6 +187,11 @@
             color: var(--panel-strong);
             background: var(--text);
             transform: translateY(-1px);
+        }
+
+        .range-btn:focus-visible {
+            outline: 2px solid var(--accent-keyboard);
+            outline-offset: 2px;
         }
 
         .panel,
@@ -541,6 +546,7 @@
             </div>
         </header>
 
+        <main>
         <section class="panel">
             <div class="panel-header">
                 <div>
@@ -550,7 +556,7 @@
                 <p class="panel-note">Minute-level activity across every day currently recorded by BusyGraph.</p>
             </div>
             <div class="canvas-scroll">
-                <canvas id="heatmapCanvas"></canvas>
+                <canvas id="heatmapCanvas" role="img" aria-label="Daily activity heatmap across recorded days"></canvas>
             </div>
         </section>
 
@@ -639,7 +645,7 @@
                         <p class="chart-subtitle">The cadence view changes granularity with the selected range.</p>
                     </div>
                     <div class="chart-wrap">
-                        <canvas id="historyChart"></canvas>
+                        <canvas id="historyChart" role="img" aria-label="Keystrokes per minute history chart"></canvas>
                     </div>
                 </article>
                 <article class="chart-panel chart-panel--keyboard">
@@ -648,7 +654,7 @@
                         <p class="chart-subtitle">Most-used keys ranked by count in the current selection.</p>
                     </div>
                     <div class="chart-wrap">
-                        <canvas id="keysChart"></canvas>
+                        <canvas id="keysChart" role="img" aria-label="Top keys bar chart"></canvas>
                     </div>
                 </article>
             </div>
@@ -716,7 +722,7 @@
                         <p class="chart-subtitle">Minutes grouped by the app BusyGraph detected during calls.</p>
                     </div>
                     <div class="chart-wrap chart-wrap--compact">
-                        <canvas id="callAppsChart"></canvas>
+                        <canvas id="callAppsChart" role="img" aria-label="Call minutes by application bar chart"></canvas>
                         <div id="callAppsSpinner" class="chart-spinner is-hidden">
                             <div class="spinner"></div>
                         </div>
@@ -728,7 +734,7 @@
                         <p class="chart-subtitle">Daily totals over the active range for quick call-volume comparison.</p>
                     </div>
                     <div class="chart-wrap chart-wrap--compact">
-                        <canvas id="callDailyChart"></canvas>
+                        <canvas id="callDailyChart" role="img" aria-label="Daily call minutes bar chart"></canvas>
                         <div id="callDailySpinner" class="chart-spinner is-hidden">
                             <div class="spinner"></div>
                         </div>
@@ -746,9 +752,10 @@
                 <p class="panel-note">When call activity clusters through the day, aligned to the activity heatmap range.</p>
             </div>
             <div class="canvas-scroll">
-                <canvas id="callHeatmapCanvas"></canvas>
+                <canvas id="callHeatmapCanvas" role="img" aria-label="Daily video call activity heatmap"></canvas>
             </div>
         </section>
+        </main>
     </div>
 
     <script>
@@ -814,6 +821,7 @@
             const palette = themePalette();
             return {
                 x: {
+                    beginAtZero: true,
                     ticks: { color: palette.subtle, maxRotation: 0 },
                     grid: { color: palette.grid },
                     border: { color: palette.grid },
@@ -906,6 +914,12 @@
         let currentHistoryChartType = getHistoryChartType(currentRange);
         let historyChart = createHistoryChart(currentHistoryChartType);
         let heatmapDays = [];
+        let cachedHeatmapPoints = [];
+        let cachedCallHeatmapPoints = [];
+        let rangeGeneration = 0;
+        let statsAbortController = null;
+        let vcStatsAbortController = null;
+        let resizeRedrawTimer = null;
 
         const keysChart = new Chart(ctxKeys, {
             type: 'bar',
@@ -982,6 +996,13 @@
 
         function setRange(range) {
             currentRange = range;
+            rangeGeneration += 1;
+            if (statsAbortController) {
+                statsAbortController.abort();
+            }
+            if (vcStatsAbortController) {
+                vcStatsAbortController.abort();
+            }
             syncRangeButtons();
             updateRangeSummary();
             fetchStats();
@@ -1071,10 +1092,75 @@
             return `${normalized} ${suffix}`;
         }
 
+        function formatHistoryLabel(unixSeconds, range) {
+            const date = new Date(unixSeconds * 1000);
+            if (range === '1y') {
+                return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+            }
+            if (range === '7d' || range === '30d') {
+                return date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric' });
+            }
+            return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        }
+
+        function formatLocalDayKey(date) {
+            return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        }
+
+        function buildDateSpanThroughToday(dayKeys) {
+            const sorted = Array.from(dayKeys).sort();
+            if (sorted.length === 0) {
+                return [];
+            }
+            const [year, month, day] = sorted[0].split('-').map(Number);
+            const cursor = new Date(year, month - 1, day);
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const days = [];
+            while (cursor <= today) {
+                days.push(formatLocalDayKey(cursor));
+                cursor.setDate(cursor.getDate() + 1);
+            }
+            return days;
+        }
+
+        function updateVideoCallBadge(status) {
+            const indicator = document.getElementById('callStatus');
+            const statusText = document.getElementById('callStatusText');
+            const vc = status || {};
+            const activeApps = [...new Set([...(vc.camera_users || []), ...(vc.microphone_users || [])].filter(Boolean))];
+
+            if (vc.in_call) {
+                indicator.classList.add('active');
+                indicator.title = activeApps.length ? `In call: ${activeApps.join(', ')}` : 'Call active';
+                statusText.textContent = activeApps.length ? activeApps.join(' • ') : 'Call active';
+            } else {
+                indicator.classList.remove('active');
+                indicator.title = 'Not in a call';
+                statusText.textContent = 'Idle';
+            }
+        }
+
         async function fetchStats() {
+            if (statsAbortController) {
+                statsAbortController.abort();
+            }
+            const controller = new AbortController();
+            statsAbortController = controller;
+            const requestGen = rangeGeneration;
+            const requestedRange = currentRange;
+
             try {
-                const response = await fetch('/api/stats?range=' + currentRange);
+                const response = await fetch('/api/stats?range=' + encodeURIComponent(requestedRange), {
+                    signal: controller.signal,
+                });
+                if (response.ok === false) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
                 const data = await response.json();
+                if (controller.signal.aborted || requestGen !== rangeGeneration || requestedRange !== currentRange) {
+                    return;
+                }
 
                 document.getElementById('totalKeystrokes').textContent = data.total.toLocaleString();
 
@@ -1088,27 +1174,17 @@
                         ? data.typing.chars_per_backspace.toFixed(1)
                         : '-';
 
-                const dpr = window.devicePixelRatio || 1;
-                const dpi = 96 * dpr;
-                const pxPerMeter = dpi / 0.0254;
-                const meters = data.mouse.distance / pxPerMeter;
+                const meters = data.mouse.distance / (96 / 0.0254);
                 document.getElementById('mouseDist').textContent = meters.toFixed(2) + 'm';
                 document.getElementById('clicksLeft').textContent = data.mouse.clicks_left.toLocaleString();
                 document.getElementById('clicksRight').textContent = data.mouse.clicks_right.toLocaleString();
                 document.getElementById('scrolls').textContent = Math.round(data.mouse.scroll / 100).toLocaleString();
 
-                let labelFmt = { hour: 'numeric', minute: 'numeric' };
-                if (currentRange === '7d' || currentRange === '30d' || currentRange === '1y') {
-                    labelFmt = currentRange === '1y'
-                        ? { month: 'short', day: 'numeric' }
-                        : { month: 'short', day: 'numeric', hour: 'numeric' };
-                }
+                updateVideoCallBadge(data.video_call);
 
-                const labels = data.history.map(point =>
-                    new Date(point.time * 1000).toLocaleTimeString([], labelFmt)
-                );
+                const labels = data.history.map(point => formatHistoryLabel(point.time, requestedRange));
 
-                const desiredType = getHistoryChartType(currentRange);
+                const desiredType = getHistoryChartType(requestedRange);
                 if (desiredType !== currentHistoryChartType) {
                     historyChart.destroy();
                     currentHistoryChartType = desiredType;
@@ -1134,88 +1210,80 @@
                 document.getElementById('avgCallMinutes').textContent =
                     data.avg_call_minutes_per_day > 0 ? data.avg_call_minutes_per_day.toFixed(1) : '-';
             } catch (error) {
+                if (error && error.name === 'AbortError') {
+                    return;
+                }
                 console.error('Error fetching stats:', error);
             }
         }
 
-        async function fetchHeatmap() {
-            try {
-                const response = await fetch('/api/heatmap');
-                const points = await response.json();
-                const palette = themePalette();
+        function renderActivityHeatmap(points) {
+            const palette = themePalette();
+            if (!points || points.length === 0) {
+                heatmapDays = [];
+                return;
+            }
 
-                if (!points || points.length === 0) {
-                    return;
+            const dayMap = {};
+            let maxVal = 0;
+
+            points.forEach(point => {
+                const date = new Date(point.ts * 1000);
+                const day = formatLocalDayKey(date);
+                const minute = date.getHours() * 60 + date.getMinutes();
+                if (!dayMap[day]) dayMap[day] = {};
+                dayMap[day][minute] = (dayMap[day][minute] || 0) + point.value;
+                if (dayMap[day][minute] > maxVal) maxVal = dayMap[day][minute];
+            });
+
+            const days = buildDateSpanThroughToday(Object.keys(dayMap));
+            heatmapDays = days;
+            const numDays = days.length;
+            if (numDays === 0) {
+                return;
+            }
+
+            const totalMinutes = 1440;
+            const dpr = window.devicePixelRatio || 1;
+
+            const marginLeft = 50;
+            const marginBottom = 30;
+            const marginTop = 5;
+            const marginRight = 5;
+
+            const containerWidth = activityCanvas.parentElement.clientWidth;
+            const gridW = Math.max(containerWidth - marginLeft - marginRight, numDays);
+            const gridH = 400;
+            const cssW = gridW + marginLeft + marginRight;
+            const cssH = gridH + marginTop + marginBottom;
+
+            activityCanvas.width = Math.round(cssW * dpr);
+            activityCanvas.height = Math.round(cssH * dpr);
+            activityCanvas.style.width = cssW + 'px';
+            activityCanvas.style.height = cssH + 'px';
+
+            const ctx = activityCanvas.getContext('2d');
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.scale(dpr, dpr);
+            ctx.fillStyle = palette.panelStrong;
+            ctx.fillRect(0, 0, cssW, cssH);
+
+            const pxPerDay = gridW / numDays;
+            const pxPerMinute = gridH / totalMinutes;
+
+            ctx.fillStyle = palette.weekendTint;
+            for (let dayIndex = 0; dayIndex < numDays; dayIndex++) {
+                const [year, month, day] = days[dayIndex].split('-').map(Number);
+                const date = new Date(year, month - 1, day);
+                const dow = date.getDay();
+                if (dow === 0 || dow === 6) {
+                    const x = marginLeft + dayIndex * pxPerDay;
+                    const width = Math.max(Math.ceil(pxPerDay), 1);
+                    ctx.fillRect(x, marginTop, width, gridH);
                 }
+            }
 
-                const dayMap = {};
-                let maxVal = 0;
-
-                points.forEach(point => {
-                    const date = new Date(point.ts * 1000);
-                    const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-                    const minute = date.getHours() * 60 + date.getMinutes();
-                    if (!dayMap[day]) dayMap[day] = {};
-                    dayMap[day][minute] = (dayMap[day][minute] || 0) + point.value;
-                    if (dayMap[day][minute] > maxVal) maxVal = dayMap[day][minute];
-                });
-
-                const dataDays = Object.keys(dayMap).sort();
-                const days = [];
-
-                if (dataDays.length > 0) {
-                    const [year, month, day] = dataDays[0].split('-').map(Number);
-                    const cursor = new Date(year, month - 1, day);
-                    const today = new Date();
-                    today.setHours(0, 0, 0, 0);
-                    while (cursor <= today) {
-                        days.push(`${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, '0')}-${String(cursor.getDate()).padStart(2, '0')}`);
-                        cursor.setDate(cursor.getDate() + 1);
-                    }
-                }
-
-                heatmapDays = days;
-                const numDays = days.length;
-                const totalMinutes = 1440;
-                const dpr = window.devicePixelRatio || 1;
-
-                const marginLeft = 50;
-                const marginBottom = 30;
-                const marginTop = 5;
-                const marginRight = 5;
-
-                const containerWidth = activityCanvas.parentElement.clientWidth;
-                const gridW = Math.max(containerWidth - marginLeft - marginRight, numDays);
-                const gridH = 400;
-                const cssW = gridW + marginLeft + marginRight;
-                const cssH = gridH + marginTop + marginBottom;
-
-                activityCanvas.width = Math.round(cssW * dpr);
-                activityCanvas.height = Math.round(cssH * dpr);
-                activityCanvas.style.width = cssW + 'px';
-                activityCanvas.style.height = cssH + 'px';
-
-                const ctx = activityCanvas.getContext('2d');
-                ctx.setTransform(1, 0, 0, 1, 0, 0);
-                ctx.scale(dpr, dpr);
-                ctx.fillStyle = palette.panelStrong;
-                ctx.fillRect(0, 0, cssW, cssH);
-
-                const pxPerDay = gridW / numDays;
-                const pxPerMinute = gridH / totalMinutes;
-
-                ctx.fillStyle = palette.weekendTint;
-                for (let dayIndex = 0; dayIndex < numDays; dayIndex++) {
-                    const [year, month, day] = days[dayIndex].split('-').map(Number);
-                    const date = new Date(year, month - 1, day);
-                    const dow = date.getDay();
-                    if (dow === 0 || dow === 6) {
-                        const x = marginLeft + dayIndex * pxPerDay;
-                        const width = Math.max(Math.ceil(pxPerDay), 1);
-                        ctx.fillRect(x, marginTop, width, gridH);
-                    }
-                }
-
+            if (maxVal > 0) {
                 for (let dayIndex = 0; dayIndex < numDays; dayIndex++) {
                     const day = days[dayIndex];
                     const row = dayMap[day];
@@ -1233,68 +1301,76 @@
                         ctx.fillRect(x, y, width, height);
                     }
                 }
+            }
 
-                ctx.fillStyle = palette.muted;
-                ctx.font = '12px "Avenir Next", "Segoe UI Variable", sans-serif';
-                ctx.textAlign = 'right';
-                ctx.textBaseline = 'middle';
-                for (let hour = 0; hour <= 24; hour += 3) {
-                    const y = marginTop + hour * 60 * pxPerMinute;
-                    ctx.fillText(formatHour(hour === 24 ? 0 : hour), marginLeft - 6, y);
-                }
+            ctx.fillStyle = palette.muted;
+            ctx.font = '12px "Avenir Next", "Segoe UI Variable", sans-serif';
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'middle';
+            for (let hour = 0; hour <= 24; hour += 3) {
+                const y = marginTop + hour * 60 * pxPerMinute;
+                ctx.fillText(formatHour(hour === 24 ? 0 : hour), marginLeft - 6, y);
+            }
 
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'top';
-                const maxLabels = Math.min(numDays, Math.floor(gridW / 60));
-                const step = Math.max(1, Math.floor(numDays / maxLabels));
-                for (let i = 0; i < numDays; i += step) {
-                    const x = marginLeft + (i + 0.5) * pxPerDay;
-                    const [year, month, day] = days[i].split('-').map(Number);
-                    const date = new Date(year, month - 1, day);
-                    ctx.fillText(
-                        date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-                        x,
-                        marginTop + gridH + 6
-                    );
-                }
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            const maxLabels = Math.max(1, Math.min(numDays, Math.floor(gridW / 60)));
+            const step = Math.max(1, Math.floor(numDays / maxLabels));
+            for (let i = 0; i < numDays; i += step) {
+                const x = marginLeft + (i + 0.5) * pxPerDay;
+                const [year, month, day] = days[i].split('-').map(Number);
+                const date = new Date(year, month - 1, day);
+                ctx.fillText(
+                    date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+                    x,
+                    marginTop + gridH + 6
+                );
+            }
 
-                ctx.strokeStyle = palette.grid;
-                ctx.lineWidth = 0.75;
-                ctx.strokeRect(marginLeft, marginTop, gridW, gridH);
+            ctx.strokeStyle = palette.grid;
+            ctx.lineWidth = 0.75;
+            ctx.strokeRect(marginLeft, marginTop, gridW, gridH);
+        }
+
+        async function fetchHeatmap() {
+            try {
+                const response = await fetch('/api/heatmap');
+                const points = await response.json();
+                cachedHeatmapPoints = Array.isArray(points) ? points : [];
+                renderActivityHeatmap(cachedHeatmapPoints);
             } catch (error) {
                 console.error('Error fetching heatmap:', error);
             }
         }
 
         async function fetchVideoCallStats(showSpinners = false) {
+            if (vcStatsAbortController) {
+                vcStatsAbortController.abort();
+            }
+            const controller = new AbortController();
+            vcStatsAbortController = controller;
+            const requestGen = rangeGeneration;
+            const requestedRange = currentRange;
+
             const appsSpinner = document.getElementById('callAppsSpinner');
             const dailySpinner = document.getElementById('callDailySpinner');
 
             try {
                 if (showSpinners) {
-                    appsSpinner.style.display = 'flex';
-                    dailySpinner.style.display = 'flex';
+                    appsSpinner.classList.toggle('is-hidden', false);
+                    dailySpinner.classList.toggle('is-hidden', false);
                 }
 
-                const statusResponse = await fetch('/api/videocall');
-                const status = await statusResponse.json();
-
-                const indicator = document.getElementById('callStatus');
-                const statusText = document.getElementById('callStatusText');
-                const activeApps = [...new Set([...(status.camera_users || []), ...(status.microphone_users || [])].filter(Boolean))];
-
-                if (status.in_call) {
-                    indicator.classList.add('active');
-                    indicator.title = activeApps.length ? `In call: ${activeApps.join(', ')}` : 'Call active';
-                    statusText.textContent = activeApps.length ? activeApps.join(' • ') : 'Call active';
-                } else {
-                    indicator.classList.remove('active');
-                    indicator.title = 'Not in a call';
-                    statusText.textContent = 'Idle';
+                const statsResponse = await fetch('/api/videocall/stats?range=' + encodeURIComponent(requestedRange), {
+                    signal: controller.signal,
+                });
+                if (statsResponse.ok === false) {
+                    throw new Error(`HTTP ${statsResponse.status}`);
                 }
-
-                const statsResponse = await fetch('/api/videocall/stats?range=' + currentRange);
                 const stats = await statsResponse.json();
+                if (controller.signal.aborted || requestGen !== rangeGeneration || requestedRange !== currentRange) {
+                    return;
+                }
 
                 document.getElementById('callMinutes').textContent = stats.total_minutes || 0;
                 document.getElementById('callCount').textContent = stats.total_calls || 0;
@@ -1321,119 +1397,162 @@
                 }
                 callDailyChart.update();
             } catch (error) {
+                if (error && error.name === 'AbortError') {
+                    return;
+                }
                 console.error('Error fetching video call stats:', error);
             } finally {
-                appsSpinner.style.display = 'none';
-                dailySpinner.style.display = 'none';
+                if (vcStatsAbortController === controller) {
+                    appsSpinner.classList.toggle('is-hidden', true);
+                    dailySpinner.classList.toggle('is-hidden', true);
+                }
             }
+        }
+
+        function renderCallHeatmap(points) {
+            const palette = themePalette();
+            const dayMap = {};
+            if (points && points.length > 0) {
+                points.forEach(point => {
+                    const date = new Date(point.ts * 1000);
+                    const day = formatLocalDayKey(date);
+                    const minute = date.getHours() * 60 + date.getMinutes();
+                    if (!dayMap[day]) dayMap[day] = {};
+                    dayMap[day][minute] = (dayMap[day][minute] || 0) + point.value;
+                });
+            }
+
+            const unionDayKeys = new Set([...heatmapDays, ...Object.keys(dayMap)]);
+            const callDays = buildDateSpanThroughToday(unionDayKeys);
+            const numDays = callDays.length;
+            if (numDays === 0) {
+                return;
+            }
+
+            const totalMinutes = 1440;
+            const dpr = window.devicePixelRatio || 1;
+            const marginLeft = 50;
+            const marginBottom = 30;
+            const marginTop = 5;
+            const marginRight = 5;
+            const containerWidth = callHeatmapCanvas.parentElement.clientWidth;
+            const gridW = Math.max(containerWidth - marginLeft - marginRight, numDays);
+            const gridH = 200;
+            const cssW = gridW + marginLeft + marginRight;
+            const cssH = gridH + marginTop + marginBottom;
+
+            callHeatmapCanvas.width = Math.round(cssW * dpr);
+            callHeatmapCanvas.height = Math.round(cssH * dpr);
+            callHeatmapCanvas.style.width = cssW + 'px';
+            callHeatmapCanvas.style.height = cssH + 'px';
+
+            const ctx = callHeatmapCanvas.getContext('2d');
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.scale(dpr, dpr);
+            ctx.fillStyle = palette.panelStrong;
+            ctx.fillRect(0, 0, cssW, cssH);
+
+            const pxPerDay = gridW / numDays;
+            const pxPerMinute = gridH / totalMinutes;
+
+            ctx.fillStyle = palette.weekendTint;
+            for (let dayIndex = 0; dayIndex < numDays; dayIndex++) {
+                const [year, month, day] = callDays[dayIndex].split('-').map(Number);
+                const date = new Date(year, month - 1, day);
+                const dow = date.getDay();
+                if (dow === 0 || dow === 6) {
+                    const x = marginLeft + dayIndex * pxPerDay;
+                    const width = Math.max(Math.ceil(pxPerDay), 1);
+                    ctx.fillRect(x, marginTop, width, gridH);
+                }
+            }
+
+            for (let dayIndex = 0; dayIndex < numDays; dayIndex++) {
+                const row = dayMap[callDays[dayIndex]];
+                if (!row) continue;
+                const x = marginLeft + dayIndex * pxPerDay;
+                const width = Math.max(Math.ceil(pxPerDay), 1);
+                for (const minuteKey in row) {
+                    const minute = parseInt(minuteKey, 10);
+                    const value = row[minute];
+                    if (value <= 0) continue;
+                    const y = marginTop + minute * pxPerMinute;
+                    const height = Math.max(Math.ceil(pxPerMinute), 1);
+                    ctx.fillStyle = palette.call;
+                    ctx.fillRect(x, y, width, height);
+                }
+            }
+
+            ctx.fillStyle = palette.muted;
+            ctx.font = '12px "Avenir Next", "Segoe UI Variable", sans-serif';
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'middle';
+            for (let hour = 0; hour <= 24; hour += 3) {
+                const y = marginTop + hour * 60 * pxPerMinute;
+                ctx.fillText(formatHour(hour === 24 ? 0 : hour), marginLeft - 6, y);
+            }
+
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'top';
+            const maxLabels = Math.max(1, Math.min(numDays, Math.floor(gridW / 60)));
+            const step = Math.max(1, Math.floor(numDays / maxLabels));
+            for (let i = 0; i < numDays; i += step) {
+                const x = marginLeft + (i + 0.5) * pxPerDay;
+                const [year, month, day] = callDays[i].split('-').map(Number);
+                const date = new Date(year, month - 1, day);
+                ctx.fillText(
+                    date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
+                    x,
+                    marginTop + gridH + 6
+                );
+            }
+
+            ctx.strokeStyle = palette.grid;
+            ctx.lineWidth = 0.75;
+            ctx.strokeRect(marginLeft, marginTop, gridW, gridH);
         }
 
         async function fetchCallHeatmap() {
             try {
                 const response = await fetch('/api/videocall/heatmap');
                 const points = await response.json();
-                const palette = themePalette();
-
-                if (!heatmapDays.length) {
-                    return;
-                }
-
-                const dayMap = {};
-                if (points && points.length > 0) {
-                    points.forEach(point => {
-                        const date = new Date(point.ts * 1000);
-                        const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-                        const minute = date.getHours() * 60 + date.getMinutes();
-                        if (!dayMap[day]) dayMap[day] = {};
-                        dayMap[day][minute] = (dayMap[day][minute] || 0) + point.value;
-                    });
-                }
-
-                const numDays = heatmapDays.length;
-                const totalMinutes = 1440;
-                const dpr = window.devicePixelRatio || 1;
-                const marginLeft = 50;
-                const marginBottom = 30;
-                const marginTop = 5;
-                const marginRight = 5;
-                const containerWidth = callHeatmapCanvas.parentElement.clientWidth;
-                const gridW = Math.max(containerWidth - marginLeft - marginRight, numDays);
-                const gridH = 200;
-                const cssW = gridW + marginLeft + marginRight;
-                const cssH = gridH + marginTop + marginBottom;
-
-                callHeatmapCanvas.width = Math.round(cssW * dpr);
-                callHeatmapCanvas.height = Math.round(cssH * dpr);
-                callHeatmapCanvas.style.width = cssW + 'px';
-                callHeatmapCanvas.style.height = cssH + 'px';
-
-                const ctx = callHeatmapCanvas.getContext('2d');
-                ctx.setTransform(1, 0, 0, 1, 0, 0);
-                ctx.scale(dpr, dpr);
-                ctx.fillStyle = palette.panelStrong;
-                ctx.fillRect(0, 0, cssW, cssH);
-
-                const pxPerDay = gridW / numDays;
-                const pxPerMinute = gridH / totalMinutes;
-
-                ctx.fillStyle = palette.weekendTint;
-                for (let dayIndex = 0; dayIndex < numDays; dayIndex++) {
-                    const [year, month, day] = heatmapDays[dayIndex].split('-').map(Number);
-                    const date = new Date(year, month - 1, day);
-                    const dow = date.getDay();
-                    if (dow === 0 || dow === 6) {
-                        const x = marginLeft + dayIndex * pxPerDay;
-                        const width = Math.max(Math.ceil(pxPerDay), 1);
-                        ctx.fillRect(x, marginTop, width, gridH);
-                    }
-                }
-
-                for (let dayIndex = 0; dayIndex < numDays; dayIndex++) {
-                    const row = dayMap[heatmapDays[dayIndex]];
-                    if (!row) continue;
-                    const x = marginLeft + dayIndex * pxPerDay;
-                    const width = Math.max(Math.ceil(pxPerDay), 1);
-                    for (const minuteKey in row) {
-                        const minute = parseInt(minuteKey, 10);
-                        const value = row[minute];
-                        if (value <= 0) continue;
-                        const y = marginTop + minute * pxPerMinute;
-                        const height = Math.max(Math.ceil(pxPerMinute), 1);
-                        ctx.fillStyle = palette.callFill;
-                        ctx.fillRect(x, y, width, height);
-                    }
-                }
-
-                ctx.fillStyle = palette.muted;
-                ctx.font = '12px "Avenir Next", "Segoe UI Variable", sans-serif';
-                ctx.textAlign = 'right';
-                ctx.textBaseline = 'middle';
-                for (let hour = 0; hour <= 24; hour += 3) {
-                    const y = marginTop + hour * 60 * pxPerMinute;
-                    ctx.fillText(formatHour(hour === 24 ? 0 : hour), marginLeft - 6, y);
-                }
-
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'top';
-                const maxLabels = Math.min(numDays, Math.floor(gridW / 60));
-                const step = Math.max(1, Math.floor(numDays / maxLabels));
-                for (let i = 0; i < numDays; i += step) {
-                    const x = marginLeft + (i + 0.5) * pxPerDay;
-                    const [year, month, day] = heatmapDays[i].split('-').map(Number);
-                    const date = new Date(year, month - 1, day);
-                    ctx.fillText(
-                        date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }),
-                        x,
-                        marginTop + gridH + 6
-                    );
-                }
-
-                ctx.strokeStyle = palette.grid;
-                ctx.lineWidth = 0.75;
-                ctx.strokeRect(marginLeft, marginTop, gridW, gridH);
+                cachedCallHeatmapPoints = Array.isArray(points) ? points : [];
+                renderCallHeatmap(cachedCallHeatmapPoints);
             } catch (error) {
                 console.error('Error fetching call heatmap:', error);
             }
+        }
+
+        async function refreshHeatmaps() {
+            const [activityResult, callResult] = await Promise.allSettled([
+                fetch('/api/heatmap').then(r => {
+                    if (r.ok === false) throw new Error(`HTTP ${r.status}`);
+                    return r.json();
+                }),
+                fetch('/api/videocall/heatmap').then(r => {
+                    if (r.ok === false) throw new Error(`HTTP ${r.status}`);
+                    return r.json();
+                }),
+            ]);
+
+            if (activityResult.status === 'fulfilled') {
+                cachedHeatmapPoints = Array.isArray(activityResult.value) ? activityResult.value : [];
+            } else {
+                console.error('Error fetching heatmap:', activityResult.reason);
+            }
+
+            if (callResult.status === 'fulfilled') {
+                cachedCallHeatmapPoints = Array.isArray(callResult.value) ? callResult.value : [];
+            } else {
+                console.error('Error fetching call heatmap:', callResult.reason);
+            }
+
+            redrawCachedHeatmaps();
+        }
+
+        function redrawCachedHeatmaps() {
+            renderActivityHeatmap(cachedHeatmapPoints);
+            renderCallHeatmap(cachedCallHeatmapPoints);
         }
 
         function refreshThemeDependentVisuals() {
@@ -1441,8 +1560,18 @@
             applyChartTheme(keysChart, 'keys');
             applyChartTheme(callAppsChart, 'callApps');
             applyChartTheme(callDailyChart, 'callDaily');
-            fetchHeatmap().then(() => fetchCallHeatmap());
+            redrawCachedHeatmaps();
         }
+
+        window.addEventListener('resize', () => {
+            if (resizeRedrawTimer !== null) {
+                clearTimeout(resizeRedrawTimer);
+            }
+            resizeRedrawTimer = setTimeout(() => {
+                resizeRedrawTimer = null;
+                redrawCachedHeatmaps();
+            }, 120);
+        });
 
         const colorSchemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
         if (typeof colorSchemeQuery.addEventListener === 'function') {
@@ -1451,13 +1580,27 @@
             colorSchemeQuery.addListener(refreshThemeDependentVisuals);
         }
 
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                fetchStats();
+                fetchVideoCallStats();
+                refreshHeatmaps();
+            }
+        });
+
         updateRangeSummary();
         fetchStats();
         fetchVideoCallStats();
-        fetchHeatmap().then(() => fetchCallHeatmap());
-        setInterval(fetchStats, 5000);
-        setInterval(fetchVideoCallStats, 5000);
-        setInterval(() => fetchHeatmap().then(() => fetchCallHeatmap()), 30000);
+        refreshHeatmaps();
+        setInterval(() => {
+            if (document.visibilityState === 'hidden') return;
+            fetchStats();
+            fetchVideoCallStats();
+        }, 5000);
+        setInterval(() => {
+            if (document.visibilityState === 'hidden') return;
+            refreshHeatmaps();
+        }, 30000);
     </script>
 </body>
 
