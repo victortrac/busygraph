@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -809,11 +810,17 @@ func TestConcurrentHooksAndQueriesRaceFree(t *testing.T) {
 		defer wg.Done()
 		for j := 0; j < 15; j++ {
 			tr.Flush()
+			tr.refreshAttached()
 			_ = tr.GetStats("1h")
+			_ = tr.GetStatsForMachine("24h", tr.hostname)
+			_ = tr.GetStatsForMachine("24h", "unknown")
 			_ = tr.GetMenuStats()
 			_ = tr.GetHeatmap()
+			_ = tr.GetHeatmapForMachine(tr.hostname)
 			_ = tr.GetVideoCallStats("24h")
+			_ = tr.GetVideoCallStatsForMachine("1h", tr.hostname)
 			_ = tr.GetVideoCallHeatmap()
+			_ = tr.GetVideoCallHeatmapForMachine(tr.hostname)
 			tr.TrackVideoCall(j%2 == 0, j%2 == 0, true, "Zoom")
 		}
 	}()
@@ -1013,4 +1020,468 @@ func persistedKeystrokeCountsByKey(t *testing.T, tr *Tracker) map[string]int {
 		t.Fatalf("read persisted keystrokes by key: %v", err)
 	}
 	return counts
+}
+
+func TestPrintableCharsPerBackspaceAndKeyCategorization(t *testing.T) {
+	tr := newTestTracker(t)
+
+	// Empty state must return non-nil slices and zero CharsPerBackspace.
+	empty := tr.GetStats("24h")
+	if empty.TopKeys == nil || empty.TopCharKeys == nil || empty.TopSpecialKeys == nil {
+		t.Fatalf("expected non-nil top key slices on empty tracker, got %+v", empty)
+	}
+	if empty.Typing.PrintableChars != 0 || empty.Typing.Backspaces != 0 || empty.Typing.CharsPerBackspace != 0 {
+		t.Fatalf("empty typing stats = %+v, want all 0", empty.Typing)
+	}
+
+	tr.invalidateCaches()
+	nowMin := time.Now().Add(-5 * time.Minute).Truncate(time.Minute).Unix()
+
+	// Seed 12 char keys (including literal '[' and ']') and 12 special keys.
+	seeded := []struct {
+		key   string
+		count int
+	}{
+		// Printable non-bracketed character keys (sum = 100)
+		{"e", 30},
+		{"a", 20},
+		{"t", 12},
+		{"o", 9},
+		{"i", 7},
+		{"n", 6},
+		{"s", 5},
+		{"1", 4},
+		{"-", 3},
+		{"[", 2}, // literal left bracket from KEY_LEFTBRACE
+		{"]", 1}, // literal right bracket from KEY_RIGHTBRACE
+		{".", 1}, // 12th char key (excluded from top 10)
+
+		// Printable whitespace/editing keys (sum = 35; total printable = 135)
+		{"[SPACE]", 22},
+		{"[ENTER]", 6},
+		{"[TAB]", 4},
+		{" ", 3},
+
+		// Backspace (excluded from PrintableChars)
+		{"[BACKSPACE]", 15},
+
+		// Non-printing bracketed modifiers / navigation / function keys (sum = 46; excluded from PrintableChars)
+		{"[SHIFT]", 14},
+		{"[CTRL]", 10},
+		{"[ALT]", 5},
+		{"[META]", 4},
+		{"[SUPER]", 3},
+		{"[CMD]", 3},
+		{"[CAPS_LOCK]", 2},
+		{"[ESC]", 2},
+		{"[UP]", 1},
+		{"[F1]", 1},
+		{"[DELETE]", 1},
+	}
+
+	tr.dbMu.Lock()
+	for _, item := range seeded {
+		if _, err := tr.db.Exec(`INSERT INTO keystrokes (minute, key_char, count) VALUES (?, ?, ?)`, nowMin, item.key, item.count); err != nil {
+			tr.dbMu.Unlock()
+			t.Fatalf("insert keystroke %q: %v", item.key, err)
+		}
+	}
+	tr.dbMu.Unlock()
+
+	stats := tr.GetStats("24h")
+	if stats.Total != 196 {
+		t.Fatalf("Total = %d, want 196", stats.Total)
+	}
+	if stats.Typing.PrintableChars != 135 {
+		t.Fatalf("PrintableChars = %d, want 135", stats.Typing.PrintableChars)
+	}
+	if stats.Typing.Backspaces != 15 {
+		t.Fatalf("Backspaces = %d, want 15", stats.Typing.Backspaces)
+	}
+	if math.Abs(stats.Typing.CharsPerBackspace-9.0) > 1e-9 {
+		t.Fatalf("CharsPerBackspace = %v, want 9.0 (135 / 15)", stats.Typing.CharsPerBackspace)
+	}
+
+	if len(stats.TopKeys) != 10 {
+		t.Fatalf("len(TopKeys) = %d, want 10", len(stats.TopKeys))
+	}
+	if len(stats.TopCharKeys) != 10 {
+		t.Fatalf("len(TopCharKeys) = %d, want 10", len(stats.TopCharKeys))
+	}
+	for _, kc := range stats.TopCharKeys {
+		if kc.Key == " " || (len(kc.Key) >= 2 && strings.HasPrefix(kc.Key, "[") && strings.HasSuffix(kc.Key, "]")) {
+			t.Fatalf("TopCharKeys unexpectedly contained special key %q", kc.Key)
+		}
+	}
+	// Literal '[' (count 2) must appear in TopCharKeys!
+	foundLeftBracket := false
+	for _, kc := range stats.TopCharKeys {
+		if kc.Key == "[" {
+			foundLeftBracket = true
+		}
+	}
+	if !foundLeftBracket {
+		t.Fatalf("TopCharKeys %+v missing literal '[' key", stats.TopCharKeys)
+	}
+
+	if len(stats.TopSpecialKeys) != 10 {
+		t.Fatalf("len(TopSpecialKeys) = %d, want 10", len(stats.TopSpecialKeys))
+	}
+	for _, kc := range stats.TopSpecialKeys {
+		if kc.Key != " " && !(len(kc.Key) >= 2 && strings.HasPrefix(kc.Key, "[") && strings.HasSuffix(kc.Key, "]")) {
+			t.Fatalf("TopSpecialKeys unexpectedly contained printable char key %q", kc.Key)
+		}
+	}
+	if stats.TopSpecialKeys[0].Key != "[SPACE]" || stats.TopSpecialKeys[1].Key != "[BACKSPACE]" || stats.TopSpecialKeys[2].Key != "[SHIFT]" {
+		t.Fatalf("unexpected TopSpecialKeys top 3: %+v", stats.TopSpecialKeys[:3])
+	}
+}
+
+func TestActiveKPMBucketMetadataAndMouseInclusiveBusiestInsights(t *testing.T) {
+	tr := newTestTracker(t)
+
+	// Verify HistoryBucketSeconds across all 5 ranges.
+	for _, tc := range []struct {
+		rng  string
+		want int
+	}{
+		{"1h", 60},
+		{"24h", 60},
+		{"7d", 3600},
+		{"30d", 3600},
+		{"1y", 86400},
+	} {
+		s := tr.GetStats(tc.rng)
+		if s.HistoryBucketSeconds != tc.want {
+			t.Fatalf("GetStats(%q).HistoryBucketSeconds = %d, want %d", tc.rng, s.HistoryBucketSeconds, tc.want)
+		}
+	}
+
+	// 1. Mouse-only activity (no keystrokes, no calls) MUST populate BusiestHour, BusiestDay, and ActiveMinutes.
+	tr.invalidateCaches()
+	mouseTime := time.Now().Add(-3 * time.Hour).Truncate(time.Minute)
+	if mouseTime.Minute() >= 57 {
+		mouseTime = mouseTime.Add(-5 * time.Minute)
+	}
+	mm1 := mouseTime.Unix()
+	mm2 := mouseTime.Add(time.Minute).Unix()
+	mm3 := mouseTime.Add(2 * time.Minute).Unix()
+
+	tr.dbMu.Lock()
+	_, err := tr.db.Exec(
+		`INSERT INTO mouse_metrics (minute, metric_name, value) VALUES (?, 'distance', 120), (?, 'scroll', 40), (?, 'clicks_left', 2)`,
+		mm1, mm2, mm3,
+	)
+	tr.dbMu.Unlock()
+	if err != nil {
+		t.Fatalf("insert mouse-only rows: %v", err)
+	}
+
+	mouseOnlyStats := tr.GetStats("24h")
+	if mouseOnlyStats.ActiveMinutes != 3 {
+		t.Fatalf("mouse-only ActiveMinutes = %d, want 3", mouseOnlyStats.ActiveMinutes)
+	}
+	if mouseOnlyStats.BusiestHour != mouseTime.Hour() {
+		t.Fatalf("mouse-only BusiestHour = %d, want %d", mouseOnlyStats.BusiestHour, mouseTime.Hour())
+	}
+	if mouseOnlyStats.BusiestDay != int(mouseTime.Weekday()) {
+		t.Fatalf("mouse-only BusiestDay = %d, want %d", mouseOnlyStats.BusiestDay, int(mouseTime.Weekday()))
+	}
+	if mouseOnlyStats.KPM.ActiveMinutes != 0 || mouseOnlyStats.KPM.ActiveAvg != 0 {
+		t.Fatalf("mouse-only KPM = %+v, want ActiveMinutes=0 ActiveAvg=0", mouseOnlyStats.KPM)
+	}
+
+	// 2. Add overlapping keystrokes and video calls in another hour with more active minutes (5 > 3).
+	tr.invalidateCaches()
+	peakTime := time.Now().Add(-1 * time.Hour).Truncate(time.Minute)
+	if peakTime.Hour() == mouseTime.Hour() {
+		peakTime = time.Now().Add(-2 * time.Hour).Truncate(time.Minute)
+	}
+	if peakTime.Minute() >= 54 {
+		peakTime = peakTime.Add(-10 * time.Minute)
+	}
+	p1 := peakTime.Unix()
+	p2 := peakTime.Add(1 * time.Minute).Unix()
+	p3 := peakTime.Add(2 * time.Minute).Unix()
+	p4 := peakTime.Add(3 * time.Minute).Unix()
+	p5 := peakTime.Add(4 * time.Minute).Unix()
+	pInactive := peakTime.Add(5 * time.Minute).Unix()
+
+	tr.dbMu.Lock()
+	// p1: 40 keys + mouse + call; p2: 20 keys; p3: call only; p4: call only; p5: mouse only; pInactive: in_call=0
+	_, err = tr.db.Exec(`INSERT INTO keystrokes (minute, key_char, count) VALUES (?, 'a', 30), (?, 'b', 10), (?, 'c', 20)`, p1, p1, p2)
+	if err == nil {
+		_, err = tr.db.Exec(`INSERT INTO mouse_metrics (minute, metric_name, value) VALUES (?, 'distance', 50), (?, 'distance', 80)`, p1, p5)
+	}
+	if err == nil {
+		_, err = tr.db.Exec(
+			`INSERT INTO video_calls (minute, in_call, camera_active, microphone_active, app) VALUES (?, 1, 1, 1, 'Zoom'), (?, 1, 0, 1, 'Zoom'), (?, 1, 0, 1, 'Zoom'), (?, 0, 0, 0, '')`,
+			p1, p3, p4, pInactive,
+		)
+	}
+	tr.dbMu.Unlock()
+	if err != nil {
+		t.Fatalf("insert combined activity rows: %v", err)
+	}
+
+	combined := tr.GetStats("24h")
+	if combined.KPM.ActiveMinutes != 2 {
+		t.Fatalf("KPM.ActiveMinutes = %d, want 2", combined.KPM.ActiveMinutes)
+	}
+	if combined.KPM.Max != 40 {
+		t.Fatalf("KPM.Max = %d, want 40", combined.KPM.Max)
+	}
+	if math.Abs(combined.KPM.ActiveAvg-30.0) > 1e-9 {
+		t.Fatalf("KPM.ActiveAvg = %v, want 30.0 (60 / 2)", combined.KPM.ActiveAvg)
+	}
+	if combined.ActiveMinutes != 8 { // 3 mouseTime + 5 peakTime (p1..p5 deduplicated)
+		t.Fatalf("ActiveMinutes = %d, want 8", combined.ActiveMinutes)
+	}
+	if combined.CallMinutes != 3 {
+		t.Fatalf("CallMinutes = %d, want 3", combined.CallMinutes)
+	}
+	if combined.BusiestHour != peakTime.Hour() {
+		t.Fatalf("BusiestHour = %d, want %d", combined.BusiestHour, peakTime.Hour())
+	}
+}
+
+func TestMouseTimeSeriesHeatmapDetailsAndVideoCallBucketMinutes(t *testing.T) {
+	tr := newTestTracker(t)
+
+	now := time.Now().Truncate(time.Minute)
+	m1 := now.Add(-10 * time.Minute).Unix()
+	m2 := now.Add(-5 * time.Minute).Unix()
+	threeHoursAgo := now.Add(-3 * time.Hour).Unix()
+	threeDaysAgo := now.AddDate(0, 0, -3).Unix()
+
+	tr.dbMu.Lock()
+	_, err := tr.db.Exec(`INSERT INTO keystrokes (minute, key_char, count) VALUES (?, 'a', 15)`, m1)
+	if err == nil {
+		_, err = tr.db.Exec(`
+			INSERT INTO mouse_metrics (minute, metric_name, value) VALUES
+				(?, 'distance', 123.6),
+				(?, 'clicks_left', 3),
+				(?, 'clicks_right', 2),
+				(?, 'distance', 50.2),
+				(?, 'clicks_right', 1)
+		`, m1, m1, m1, m2, m2)
+	}
+	if err == nil {
+		_, err = tr.db.Exec(`
+			INSERT INTO video_calls (minute, in_call, camera_active, microphone_active, app) VALUES
+				(?, 1, 1, 1, 'Zoom'),
+				(?, 1, 0, 1, 'Slack'),
+				(?, 1, 1, 1, 'Brave')
+		`, m1, threeHoursAgo, threeDaysAgo)
+	}
+	tr.dbMu.Unlock()
+	if err != nil {
+		t.Fatalf("seed metrics: %v", err)
+	}
+
+	// 1. Verify Mouse.History and Mouse.ClicksHistory align to Stats.History across all ranges.
+	for _, rng := range []string{"1h", "24h", "7d", "30d", "1y"} {
+		tr.invalidateCaches()
+		s := tr.GetStats(rng)
+		if len(s.History) == 0 {
+			t.Fatalf("GetStats(%q) History empty", rng)
+		}
+		if len(s.Mouse.History) != len(s.History) || len(s.Mouse.ClicksHistory) != len(s.History) {
+			t.Fatalf("GetStats(%q) history len mismatch: keys=%d mouseDist=%d mouseClicks=%d",
+				rng, len(s.History), len(s.Mouse.History), len(s.Mouse.ClicksHistory))
+		}
+		for i := range s.History {
+			if s.Mouse.History[i].Time != s.History[i].Time || s.Mouse.ClicksHistory[i].Time != s.History[i].Time {
+				t.Fatalf("GetStats(%q) bucket[%d] timestamp mismatch: key=%d dist=%d clicks=%d",
+					rng, i, s.History[i].Time, s.Mouse.History[i].Time, s.Mouse.ClicksHistory[i].Time)
+			}
+		}
+		if rng == "1h" {
+			distByTS := make(map[int64]int)
+			clicksByTS := make(map[int64]int)
+			for i, pt := range s.Mouse.History {
+				distByTS[pt.Time] = pt.Count
+				clicksByTS[pt.Time] = s.Mouse.ClicksHistory[i].Count
+			}
+			if distByTS[m1] != 124 || distByTS[m2] != 50 {
+				t.Fatalf("1h mouse distance buckets: m1=%d (want 124), m2=%d (want 50)", distByTS[m1], distByTS[m2])
+			}
+			if clicksByTS[m1] != 5 || clicksByTS[m2] != 1 {
+				t.Fatalf("1h mouse clicks buckets: m1=%d (want 5), m2=%d (want 1)", clicksByTS[m1], clicksByTS[m2])
+			}
+		}
+	}
+
+	// 2. Verify HeatmapPoint Keys, MousePx, Value, and App.
+	hm := tr.GetHeatmap()
+	if len(hm) != 2 {
+		t.Fatalf("GetHeatmap len = %d, want 2; got %+v", len(hm), hm)
+	}
+	if hm[0].Timestamp != m1 || hm[0].Keys != 15 || hm[0].MousePx != 123.6 || math.Abs(hm[0].Value-(15+1.236)) > 1e-6 || hm[0].App != "" {
+		t.Fatalf("hm[0] = %+v, want ts=%d Keys=15 MousePx=123.6 Value=16.236", hm[0], m1)
+	}
+	if hm[1].Timestamp != m2 || hm[1].Keys != 0 || hm[1].MousePx != 50.2 || math.Abs(hm[1].Value-0.502) > 1e-6 {
+		t.Fatalf("hm[1] = %+v, want ts=%d Keys=0 MousePx=50.2 Value=0.502", hm[1], m2)
+	}
+
+	vcHM := tr.GetVideoCallHeatmap()
+	if len(vcHM) != 3 {
+		t.Fatalf("GetVideoCallHeatmap len = %d, want 3; got %+v", len(vcHM), vcHM)
+	}
+	if vcHM[0].App != "Brave" || vcHM[1].App != "Slack" || vcHM[2].App != "Zoom" {
+		t.Fatalf("GetVideoCallHeatmap apps = [%q, %q, %q], want [Brave, Slack, Zoom]", vcHM[0].App, vcHM[1].App, vcHM[2].App)
+	}
+
+	// 3. Verify VideoCallStats.BucketMinutes & BucketSeconds across all ranges.
+	for _, tc := range []struct {
+		rng       string
+		wantStep  int
+		wantTotal int
+	}{
+		{"1h", 60, 1},
+		{"24h", 3600, 2},
+		{"7d", 86400, 3},
+		{"30d", 86400, 3},
+		{"1y", 86400, 3},
+	} {
+		tr.invalidateCaches()
+		vc := tr.GetVideoCallStats(tc.rng)
+		if vc.BucketSeconds != tc.wantStep {
+			t.Fatalf("GetVideoCallStats(%q).BucketSeconds = %d, want %d", tc.rng, vc.BucketSeconds, tc.wantStep)
+		}
+		if vc.TotalMinutes != tc.wantTotal {
+			t.Fatalf("GetVideoCallStats(%q).TotalMinutes = %d, want %d", tc.rng, vc.TotalMinutes, tc.wantTotal)
+		}
+		if len(vc.BucketMinutes) == 0 {
+			t.Fatalf("GetVideoCallStats(%q).BucketMinutes empty", tc.rng)
+		}
+
+		sumBuckets := 0
+		hasZero := false
+		for i, b := range vc.BucketMinutes {
+			sumBuckets += b.Count
+			if b.Count == 0 {
+				hasZero = true
+			}
+			if i > 0 {
+				if tc.wantStep == 86400 {
+					prevLocal := time.Unix(vc.BucketMinutes[i-1].Time, 0).In(time.Local)
+					wantNext := time.Date(prevLocal.Year(), prevLocal.Month(), prevLocal.Day()+1, 0, 0, 0, 0, time.Local).Unix()
+					if b.Time != wantNext {
+						t.Fatalf("GetVideoCallStats(%q) day bucket[%d] = %d, want %d", tc.rng, i, b.Time, wantNext)
+					}
+				} else if b.Time-vc.BucketMinutes[i-1].Time != int64(tc.wantStep) {
+					t.Fatalf("GetVideoCallStats(%q) step at %d = %d, want %d",
+						tc.rng, i, b.Time-vc.BucketMinutes[i-1].Time, tc.wantStep)
+				}
+			}
+		}
+		if sumBuckets != vc.TotalMinutes {
+			t.Fatalf("GetVideoCallStats(%q) BucketMinutes sum = %d, want TotalMinutes=%d", tc.rng, sumBuckets, vc.TotalMinutes)
+		}
+		if !hasZero {
+			t.Fatalf("GetVideoCallStats(%q) expected zero-filled idle buckets in BucketMinutes", tc.rng)
+		}
+	}
+}
+
+func TestMultiMachineFederationFilteringFallbackAndSQLSafety(t *testing.T) {
+	tr := newTestTracker(t)
+
+	nowMin := time.Now().Add(-10 * time.Minute).Truncate(time.Minute).Unix()
+	peerMin := nowMin - 60
+
+	// Local machine data
+	tr.dbMu.Lock()
+	_, err := tr.db.Exec(`INSERT INTO keystrokes (minute, key_char, count) VALUES (?, 'l', 10), (?, '[BACKSPACE]', 2)`, nowMin, nowMin)
+	if err == nil {
+		_, err = tr.db.Exec(`INSERT INTO mouse_metrics (minute, metric_name, value) VALUES (?, 'distance', 100), (?, 'clicks_left', 3)`, nowMin, nowMin)
+	}
+	if err == nil {
+		_, err = tr.db.Exec(`INSERT INTO video_calls (minute, in_call, camera_active, microphone_active, app) VALUES (?, 1, 1, 1, 'Zoom')`, nowMin)
+	}
+	tr.dbMu.Unlock()
+	if err != nil {
+		t.Fatalf("seed local db: %v", err)
+	}
+
+	// Peer 1: alpha-box.db
+	peerAlpha := filepath.Join(tr.dataDir, "alpha-box.db")
+	createPeerDB(t, peerAlpha, nowMin, 25, true, false, true, "Zoom")
+	// Peer 2: zeta_laptop.db
+	peerZeta := filepath.Join(tr.dataDir, "zeta_laptop.db")
+	createPeerDB(t, peerZeta, peerMin, 40, true, true, true, "Brave")
+
+	tr.refreshAttached()
+
+	wantMachines := []string{"alpha-box", tr.hostname, "zeta_laptop"}
+	slices.Sort(wantMachines)
+
+	allStats := tr.GetStats("24h")
+	if allStats.LocalMachine != tr.hostname {
+		t.Fatalf("LocalMachine = %q, want %q", allStats.LocalMachine, tr.hostname)
+	}
+	if !reflect.DeepEqual(allStats.Machines, wantMachines) {
+		t.Fatalf("Machines = %v, want %v", allStats.Machines, wantMachines)
+	}
+	if allStats.SelectedMachine != "all" || allStats.Total != 77 { // 12 + 25 + 40
+		t.Fatalf("allStats = selected:%q total:%d, want all / 77", allStats.SelectedMachine, allStats.Total)
+	}
+
+	// Filter by local machine
+	localStats := tr.GetStatsForMachine("24h", tr.hostname)
+	if localStats.SelectedMachine != tr.hostname || localStats.Total != 12 || localStats.Mouse.Distance != 100 || localStats.CallMinutes != 1 {
+		t.Fatalf("localStats = %+v, want Selected=%q Total=12 Dist=100 CallMinutes=1", localStats, tr.hostname)
+	}
+
+	// Filter by peer 1 (alpha-box)
+	alphaStats := tr.GetStatsForMachine("24h", "alpha-box")
+	if alphaStats.SelectedMachine != "alpha-box" || alphaStats.Total != 25 || alphaStats.Mouse.Distance != 0 || alphaStats.CallMinutes != 1 {
+		t.Fatalf("alphaStats = %+v, want Selected=alpha-box Total=25 Dist=0 CallMinutes=1", alphaStats)
+	}
+
+	// Filter by peer 2 (zeta_laptop) across all 4 machine-aware methods
+	zetaStats := tr.GetStatsForMachine("24h", "zeta_laptop")
+	if zetaStats.SelectedMachine != "zeta_laptop" || zetaStats.Total != 40 || zetaStats.CallMinutes != 1 {
+		t.Fatalf("zetaStats = %+v, want Selected=zeta_laptop Total=40 CallMinutes=1", zetaStats)
+	}
+	zetaHM := tr.GetHeatmapForMachine("zeta_laptop")
+	if len(zetaHM) != 1 || zetaHM[0].Keys != 40 || zetaHM[0].Timestamp != peerMin {
+		t.Fatalf("zetaHM = %+v, want 1 point at %d with Keys=40", zetaHM, peerMin)
+	}
+	zetaVC := tr.GetVideoCallStatsForMachine("24h", "zeta_laptop")
+	if zetaVC.TotalMinutes != 1 || len(zetaVC.AppBreakdown) != 1 || zetaVC.AppBreakdown[0].App != "Brave" {
+		t.Fatalf("zetaVC = %+v, want TotalMinutes=1 App=Brave", zetaVC)
+	}
+	zetaVCHM := tr.GetVideoCallHeatmapForMachine("zeta_laptop")
+	if len(zetaVCHM) != 1 || zetaVCHM[0].App != "Brave" {
+		t.Fatalf("zetaVCHM = %+v, want 1 point with App=Brave", zetaVCHM)
+	}
+
+	// Unknown and untrusted SQL-injection-like machine parameters MUST fall back to "all" without growing cache unboundedly.
+	tr.invalidateCaches()
+	for _, untrusted := range []string{
+		"",
+		"all",
+		"nonexistent",
+		"main",
+		"busygraph",
+		"alpha-box.db",
+		"'; DROP TABLE keystrokes; --",
+		"main.keystrokes UNION SELECT 1,2,3--",
+	} {
+		s := tr.GetStatsForMachine("24h", untrusted)
+		if s.SelectedMachine != "all" || s.Total != 77 {
+			t.Fatalf("GetStatsForMachine(%q) = selected:%q total:%d, want all / 77", untrusted, s.SelectedMachine, s.Total)
+		}
+		_ = tr.GetVideoCallStatsForMachine("24h", untrusted)
+		_ = tr.GetHeatmapForMachine(untrusted)
+		_ = tr.GetVideoCallHeatmapForMachine(untrusted)
+	}
+	if got := tr.statsCache.size(); got != 1 {
+		t.Fatalf("statsCache size after untrusted machine values = %d, want 1", got)
+	}
+	if got := tr.vcStatsCache.size(); got != 1 {
+		t.Fatalf("vcStatsCache size after untrusted machine values = %d, want 1", got)
+	}
 }

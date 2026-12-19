@@ -14,10 +14,10 @@ import (
 var assets embed.FS
 
 type dashboardDataSource interface {
-	GetHeatmap() []tracker.HeatmapPoint
-	GetStats(timeRange string) tracker.Stats
-	GetVideoCallStats(timeRange string) tracker.VideoCallStats
-	GetVideoCallHeatmap() []tracker.HeatmapPoint
+	GetHeatmapForMachine(machine string) []tracker.HeatmapPoint
+	GetStatsForMachine(timeRange, machine string) tracker.Stats
+	GetVideoCallStatsForMachine(timeRange, machine string) tracker.VideoCallStats
+	GetVideoCallHeatmapForMachine(machine string) []tracker.HeatmapPoint
 }
 
 func RegisterDashboard(mux *http.ServeMux, t *tracker.Tracker, vc videocall.Detector) {
@@ -50,9 +50,10 @@ func registerDashboardRoutes(mux *http.ServeMux, assetFS fs.ReadFileFS, src dash
 	})
 
 	mux.HandleFunc("/api/heatmap", func(w http.ResponseWriter, r *http.Request) {
+		machine := r.URL.Query().Get("machine")
 		var data []tracker.HeatmapPoint
 		if src != nil {
-			data = src.GetHeatmap()
+			data = src.GetHeatmapForMachine(machine)
 		}
 		if data == nil {
 			data = []tracker.HeatmapPoint{}
@@ -62,17 +63,41 @@ func registerDashboardRoutes(mux *http.ServeMux, assetFS fs.ReadFileFS, src dash
 
 	mux.HandleFunc("/api/stats", func(w http.ResponseWriter, r *http.Request) {
 		timeRange := normalizeRange(r.URL.Query().Get("range"), "1h")
+		machine := r.URL.Query().Get("machine")
 		var stats tracker.Stats
 		if src != nil {
-			stats = src.GetStats(timeRange)
+			stats = src.GetStatsForMachine(timeRange, machine)
 		} else {
 			stats = tracker.Stats{
-				TopKeys:     []tracker.KeyCount{},
-				History:     []tracker.TimePoint{},
-				Calendar:    []tracker.TimePoint{},
-				BusiestHour: -1,
-				BusiestDay:  -1,
+				SelectedMachine:      "all",
+				HistoryBucketSeconds: statsBucketSeconds(timeRange),
+				BusiestHour:          -1,
+				BusiestDay:           -1,
 			}
+		}
+		if stats.Machines == nil {
+			stats.Machines = []string{}
+		}
+		if stats.TopKeys == nil {
+			stats.TopKeys = []tracker.KeyCount{}
+		}
+		if stats.TopCharKeys == nil {
+			stats.TopCharKeys = []tracker.KeyCount{}
+		}
+		if stats.TopSpecialKeys == nil {
+			stats.TopSpecialKeys = []tracker.KeyCount{}
+		}
+		if stats.History == nil {
+			stats.History = []tracker.TimePoint{}
+		}
+		if stats.Calendar == nil {
+			stats.Calendar = []tracker.TimePoint{}
+		}
+		if stats.Mouse.History == nil {
+			stats.Mouse.History = []tracker.TimePoint{}
+		}
+		if stats.Mouse.ClicksHistory == nil {
+			stats.Mouse.ClicksHistory = []tracker.TimePoint{}
 		}
 
 		// Add live video call state to stats
@@ -100,23 +125,35 @@ func registerDashboardRoutes(mux *http.ServeMux, assetFS fs.ReadFileFS, src dash
 
 	mux.HandleFunc("/api/videocall/stats", func(w http.ResponseWriter, r *http.Request) {
 		timeRange := normalizeRange(r.URL.Query().Get("range"), "24h")
+		machine := r.URL.Query().Get("machine")
 		var stats tracker.VideoCallStats
 		if src != nil {
-			stats = src.GetVideoCallStats(timeRange)
+			stats = src.GetVideoCallStatsForMachine(timeRange, machine)
 		} else {
 			stats = tracker.VideoCallStats{
-				AppBreakdown: []tracker.AppCallStats{},
-				DailyMinutes: []tracker.TimePoint{},
-				Heatmap:      []tracker.HeatmapPoint{},
+				BucketSeconds: vcBucketSeconds(timeRange),
 			}
+		}
+		if stats.AppBreakdown == nil {
+			stats.AppBreakdown = []tracker.AppCallStats{}
+		}
+		if stats.DailyMinutes == nil {
+			stats.DailyMinutes = []tracker.TimePoint{}
+		}
+		if stats.BucketMinutes == nil {
+			stats.BucketMinutes = []tracker.TimePoint{}
+		}
+		if stats.Heatmap == nil {
+			stats.Heatmap = []tracker.HeatmapPoint{}
 		}
 		writeJSON(w, stats)
 	})
 
 	mux.HandleFunc("/api/videocall/heatmap", func(w http.ResponseWriter, r *http.Request) {
+		machine := r.URL.Query().Get("machine")
 		var data []tracker.HeatmapPoint
 		if src != nil {
-			data = src.GetVideoCallHeatmap()
+			data = src.GetVideoCallHeatmapForMachine(machine)
 		}
 		if data == nil {
 			data = []tracker.HeatmapPoint{}
@@ -146,5 +183,27 @@ func normalizeRange(raw, fallback string) string {
 		return raw
 	default:
 		return fallback
+	}
+}
+
+func statsBucketSeconds(timeRange string) int {
+	switch timeRange {
+	case "7d", "30d":
+		return 3600
+	case "1y":
+		return 86400
+	default:
+		return 60
+	}
+}
+
+func vcBucketSeconds(timeRange string) int {
+	switch timeRange {
+	case "1h":
+		return 60
+	case "7d", "30d", "1y":
+		return 86400
+	default:
+		return 3600
 	}
 }

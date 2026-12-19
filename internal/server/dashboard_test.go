@@ -2,55 +2,82 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
+
+	_ "modernc.org/sqlite"
 
 	"github.com/victortrac/busygraph/internal/tracker"
 	"github.com/victortrac/busygraph/internal/videocall"
 )
 
 type stubDataSource struct {
-	heatmap          []tracker.HeatmapPoint
-	videoCallHeatmap []tracker.HeatmapPoint
-	lastStatsRange   string
-	lastVCRange      string
+	heatmap            []tracker.HeatmapPoint
+	videoCallHeatmap   []tracker.HeatmapPoint
+	lastStatsRange     string
+	lastStatsMachine   string
+	lastVCRange        string
+	lastVCMachine      string
+	lastHeatmapMachine string
+	lastVCHeatMachine  string
 }
 
-func (s *stubDataSource) GetHeatmap() []tracker.HeatmapPoint {
+func (s *stubDataSource) GetHeatmapForMachine(machine string) []tracker.HeatmapPoint {
+	s.lastHeatmapMachine = machine
 	return s.heatmap
 }
 
-func (s *stubDataSource) GetStats(timeRange string) tracker.Stats {
+func (s *stubDataSource) GetStatsForMachine(timeRange, machine string) tracker.Stats {
 	s.lastStatsRange = timeRange
+	s.lastStatsMachine = machine
+	selected := "all"
+	if machine != "" {
+		selected = machine
+	}
 	return tracker.Stats{
-		Total:       42,
-		TopKeys:     []tracker.KeyCount{},
-		History:     []tracker.TimePoint{},
-		Calendar:    []tracker.TimePoint{},
+		Total:           42,
+		LocalMachine:    "workstation",
+		Machines:        []string{"laptop", "workstation"},
+		SelectedMachine: selected,
+		TopKeys:         []tracker.KeyCount{},
+		TopCharKeys:     []tracker.KeyCount{},
+		TopSpecialKeys:  []tracker.KeyCount{},
+		History:         []tracker.TimePoint{},
+		Calendar:        []tracker.TimePoint{},
+		Mouse: tracker.MouseStats{
+			History:       []tracker.TimePoint{},
+			ClicksHistory: []tracker.TimePoint{},
+		},
 		BusiestHour: -1,
 		BusiestDay:  -1,
 	}
 }
 
-func (s *stubDataSource) GetVideoCallStats(timeRange string) tracker.VideoCallStats {
+func (s *stubDataSource) GetVideoCallStatsForMachine(timeRange, machine string) tracker.VideoCallStats {
 	s.lastVCRange = timeRange
+	s.lastVCMachine = machine
 	return tracker.VideoCallStats{
-		TotalMinutes: 15,
-		AppBreakdown: []tracker.AppCallStats{},
-		DailyMinutes: []tracker.TimePoint{},
-		Heatmap:      []tracker.HeatmapPoint{},
+		TotalMinutes:  15,
+		AppBreakdown:  []tracker.AppCallStats{},
+		DailyMinutes:  []tracker.TimePoint{},
+		BucketMinutes: []tracker.TimePoint{},
+		BucketSeconds: 3600,
+		Heatmap:       []tracker.HeatmapPoint{},
 	}
 }
 
-func (s *stubDataSource) GetVideoCallHeatmap() []tracker.HeatmapPoint {
+func (s *stubDataSource) GetVideoCallHeatmapForMachine(machine string) []tracker.HeatmapPoint {
+	s.lastVCHeatMachine = machine
 	return s.videoCallHeatmap
 }
 
@@ -485,4 +512,183 @@ func fetchDashboardPage(t *testing.T, path string) string {
 	}
 
 	return rec.Body.String()
+}
+
+func TestMachineParamPropagationAndNilTrackerDefaults(t *testing.T) {
+	stub := &stubDataSource{}
+	mux := http.NewServeMux()
+	registerDashboardRoutes(mux, assets, stub, nil)
+
+	for _, tc := range []struct {
+		path      string
+		checkFunc func() string
+		want      string
+	}{
+		{"/api/stats?range=24h&machine=laptop", func() string { return stub.lastStatsMachine }, "laptop"},
+		{"/api/stats?range=24h", func() string { return stub.lastStatsMachine }, ""},
+		{"/api/heatmap?machine=workstation", func() string { return stub.lastHeatmapMachine }, "workstation"},
+		{"/api/videocall/stats?range=7d&machine=laptop", func() string { return stub.lastVCMachine }, "laptop"},
+		{"/api/videocall/heatmap?machine=laptop", func() string { return stub.lastVCHeatMachine }, "laptop"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", tc.path, rec.Code)
+		}
+		if got := tc.checkFunc(); got != tc.want {
+			t.Fatalf("GET %s machine = %q, want %q", tc.path, got, tc.want)
+		}
+	}
+
+	// Verify nil *tracker.Tracker encodes non-null empty arrays and bucket metadata.
+	nilMux := http.NewServeMux()
+	RegisterDashboard(nilMux, nil, nil)
+
+	reqStats := httptest.NewRequest(http.MethodGet, "/api/stats?range=7d", nil)
+	recStats := httptest.NewRecorder()
+	nilMux.ServeHTTP(recStats, reqStats)
+	if recStats.Code != http.StatusOK {
+		t.Fatalf("nil tracker /api/stats status = %d, want 200", recStats.Code)
+	}
+	rawStats := recStats.Body.String()
+	for _, nonNullKey := range []string{
+		`"machines":[]`,
+		`"selected_machine":"all"`,
+		`"history_bucket_seconds":3600`,
+		`"top_keys":[]`,
+		`"top_char_keys":[]`,
+		`"top_special_keys":[]`,
+		`"history":[]`,
+		`"calendar":[]`,
+		`"clicks_history":[]`,
+	} {
+		if !strings.Contains(rawStats, nonNullKey) {
+			t.Fatalf("nil tracker /api/stats JSON missing %s in %s", nonNullKey, rawStats)
+		}
+	}
+
+	reqVC := httptest.NewRequest(http.MethodGet, "/api/videocall/stats?range=1h", nil)
+	recVC := httptest.NewRecorder()
+	nilMux.ServeHTTP(recVC, reqVC)
+	rawVC := recVC.Body.String()
+	for _, nonNullKey := range []string{
+		`"app_breakdown":[]`,
+		`"daily_minutes":[]`,
+		`"bucket_minutes":[]`,
+		`"bucket_seconds":60`,
+	} {
+		if !strings.Contains(rawVC, nonNullKey) {
+			t.Fatalf("nil tracker /api/videocall/stats JSON missing %s in %s", nonNullKey, rawVC)
+		}
+	}
+}
+
+func TestLiveTrackerFederationEndpointsAndFallback(t *testing.T) {
+	dataHome := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", dataHome)
+
+	nowMin := time.Now().Add(-5 * time.Minute).Truncate(time.Minute).Unix()
+	peerPath := filepath.Join(dataHome, "busygraph", "peer-laptop.db")
+
+	// Pre-create peer DB in XDG_DATA_HOME/busygraph before NewTracker initializes so it attaches on startup.
+	tr := tracker.NewTracker()
+	t.Cleanup(func() { _ = tr.Close() })
+
+	dbPeer, err := sql.Open("sqlite", peerPath)
+	if err != nil {
+		t.Fatalf("open peer db: %v", err)
+	}
+	_, err = dbPeer.Exec(`
+		CREATE TABLE keystrokes (minute INTEGER, key_char TEXT, count INTEGER, PRIMARY KEY (minute, key_char)) WITHOUT ROWID;
+		CREATE TABLE mouse_metrics (minute INTEGER, metric_name TEXT, value REAL, PRIMARY KEY (minute, metric_name)) WITHOUT ROWID;
+		CREATE TABLE video_calls (minute INTEGER PRIMARY KEY, in_call INTEGER, camera_active INTEGER, microphone_active INTEGER, app TEXT);
+		INSERT INTO keystrokes (minute, key_char, count) VALUES (?, 'p', 25), (?, '[SPACE]', 5), (?, '[BACKSPACE]', 2);
+		INSERT INTO mouse_metrics (minute, metric_name, value) VALUES (?, 'distance', 300), (?, 'clicks_left', 4);
+		INSERT INTO video_calls (minute, in_call, camera_active, microphone_active, app) VALUES (?, 1, 1, 1, 'Slack');
+	`, nowMin, nowMin, nowMin, nowMin, nowMin, nowMin)
+	_ = dbPeer.Close()
+	if err != nil {
+		t.Fatalf("seed peer db: %v", err)
+	}
+
+	// Re-open a fresh Tracker so peer-laptop.db is discovered and attached.
+	_ = tr.Close()
+	tr = tracker.NewTracker()
+	t.Cleanup(func() { _ = tr.Close() })
+
+	tr.Increment("a")
+	tr.Increment("b")
+	tr.Increment("[SHIFT]")
+	tr.TrackMouseDelta(30, 40) // 50 px
+	tr.TrackMouseClick("right")
+	tr.TrackVideoCall(true, false, true, "Zoom")
+	tr.Flush()
+
+	srv := NewServer("127.0.0.1:2112", tr, nil)
+
+	getJSON := func(path string, dst any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "http://localhost:2112"+path, nil)
+		req.Host = "localhost:2112"
+		rec := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", path, rec.Code)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), dst); err != nil {
+			t.Fatalf("decode %s: %v", path, err)
+		}
+	}
+
+	var allStats tracker.Stats
+	getJSON("/api/stats?range=24h", &allStats)
+	if allStats.SelectedMachine != "all" {
+		t.Fatalf("default selected_machine = %q, want all", allStats.SelectedMachine)
+	}
+	if allStats.LocalMachine == "" || len(allStats.Machines) != 2 {
+		t.Fatalf("machines = %v (local=%q), want 2 machines", allStats.Machines, allStats.LocalMachine)
+	}
+	if allStats.Total != 35 { // 32 peer + 3 local
+		t.Fatalf("all total = %d, want 35", allStats.Total)
+	}
+	if allStats.Typing.PrintableChars != 32 || allStats.Typing.Backspaces != 2 || allStats.Typing.CharsPerBackspace != 16.0 {
+		t.Fatalf("all typing = %+v, want PrintableChars=32 Backspaces=2 CharsPerBackspace=16", allStats.Typing)
+	}
+
+	var peerStats tracker.Stats
+	getJSON("/api/stats?range=24h&machine=peer-laptop", &peerStats)
+	if peerStats.SelectedMachine != "peer-laptop" || peerStats.Total != 32 {
+		t.Fatalf("peer stats = selected:%q total:%d, want peer-laptop / 32", peerStats.SelectedMachine, peerStats.Total)
+	}
+
+	var localStats tracker.Stats
+	getJSON("/api/stats?range=24h&machine="+allStats.LocalMachine, &localStats)
+	if localStats.SelectedMachine != allStats.LocalMachine || localStats.Total != 3 {
+		t.Fatalf("local stats = selected:%q total:%d, want %q / 3", localStats.SelectedMachine, localStats.Total, allStats.LocalMachine)
+	}
+
+	var fallbackStats tracker.Stats
+	getJSON("/api/stats?range=24h&machine=unknown-host", &fallbackStats)
+	if fallbackStats.SelectedMachine != "all" || fallbackStats.Total != 35 {
+		t.Fatalf("fallback stats = selected:%q total:%d, want all / 35", fallbackStats.SelectedMachine, fallbackStats.Total)
+	}
+
+	var peerHeatmap []tracker.HeatmapPoint
+	getJSON("/api/heatmap?machine=peer-laptop", &peerHeatmap)
+	if len(peerHeatmap) != 1 || peerHeatmap[0].Keys != 32 || peerHeatmap[0].MousePx != 300 {
+		t.Fatalf("peer heatmap = %+v, want 1 point with Keys=32 MousePx=300", peerHeatmap)
+	}
+
+	var peerVCStats tracker.VideoCallStats
+	getJSON("/api/videocall/stats?range=24h&machine=peer-laptop", &peerVCStats)
+	if peerVCStats.TotalMinutes != 1 || peerVCStats.BucketSeconds != 3600 || len(peerVCStats.BucketMinutes) == 0 {
+		t.Fatalf("peer vc stats = %+v, want TotalMinutes=1 BucketSeconds=3600 non-empty BucketMinutes", peerVCStats)
+	}
+
+	var peerVCHeatmap []tracker.HeatmapPoint
+	getJSON("/api/videocall/heatmap?machine=peer-laptop", &peerVCHeatmap)
+	if len(peerVCHeatmap) != 1 || peerVCHeatmap[0].App != "Slack" {
+		t.Fatalf("peer vc heatmap = %+v, want 1 point with App=Slack", peerVCHeatmap)
+	}
 }
