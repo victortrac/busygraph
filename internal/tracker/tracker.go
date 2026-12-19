@@ -2,7 +2,9 @@ package tracker
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"log"
@@ -20,6 +22,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
+
+var errTrackerClosed = errors.New("tracker closed")
 
 var (
 	keystrokesTotal = promauto.NewCounter(prometheus.CounterOpts{
@@ -125,6 +129,110 @@ type KPMStats struct {
 	ActiveAvg     float64 `json:"active_avg"`
 }
 
+// contextMutex is a sync.Locker that also supports context-cancelable acquisition.
+type contextMutex struct {
+	once sync.Once
+	ch   chan struct{}
+}
+
+func (m *contextMutex) init() {
+	m.once.Do(func() {
+		m.ch = make(chan struct{}, 1)
+	})
+}
+
+func (m *contextMutex) Lock() {
+	m.init()
+	m.ch <- struct{}{}
+}
+
+func (m *contextMutex) Unlock() {
+	<-m.ch
+}
+
+func (m *contextMutex) LockContext(ctx context.Context) error {
+	m.init()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+	}
+	select {
+	case m.ch <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+type keyFlags uint8
+
+const (
+	keyFlagPrintable keyFlags = 1 << iota
+	keyFlagChar
+	keyFlagSpecial
+	keyFlagBackspace
+)
+
+type keyIDCount struct {
+	keyID uint32
+	count int
+}
+
+type hourKeySlice struct {
+	hour   int64
+	counts []keyIDCount
+}
+
+type keyMinuteEntry struct {
+	minute int64
+	keys   int
+	active bool
+}
+
+type mouseMinuteEntry struct {
+	minute      int64
+	dist        float64
+	clicksLeft  float64
+	clicksRight float64
+	scroll      float64
+	active      bool
+}
+
+type callMinuteEntry struct {
+	minute int64
+	inCall bool
+	cam    bool
+	mic    bool
+	app    string
+}
+
+type fileStatStamp struct {
+	exists  bool
+	size    int64
+	modNano int64
+}
+
+type schemaWatermark struct {
+	totalChanges int64
+	dataVersion  int64
+	dbStat       fileStatStamp
+	walStat      fileStatStamp
+}
+
+type schemaRollup struct {
+	schema    string // "main" or sanitized peer alias
+	dbPath    string // file path for peer DBs; empty for "main"
+	loaded    bool
+	watermark schemaWatermark
+
+	minutes []keyMinuteEntry
+	hours   []hourKeySlice
+	days    []TimePoint
+	mouse   []mouseMinuteEntry
+	calls   []callMinuteEntry
+}
+
 // Tracker maintains the state of keystrokes, mouse activity, and video calls.
 type Tracker struct {
 	// bufMu guards in-memory input buffers so OS input hooks never block on SQLite.
@@ -139,22 +247,30 @@ type Tracker struct {
 	lastMouseY        int16
 	hasLastMouse      bool
 
-	// dbMu serializes SQLite writes, reads, and attached-DB view management.
-	dbMu            sync.Mutex
+	// dbMu serializes SQLite writes, reads, rollup maintenance, and attached-DB management.
+	dbMu            contextMutex
 	db              *sql.DB
+	closed          bool
 	dataDir         string
 	hostname        string
 	attached        map[string]string // filename -> SQL alias
 	knownPeers      atomic.Pointer[map[string]struct{}]
+	machinesSnap    atomic.Pointer[[]string]
 	viewRecreations int
+
+	// Per-schema in-memory rollup index (guarded by dbMu).
+	keyNames []string
+	keyFlags []keyFlags
+	keyIDs   map[string]uint32
+	rollups  map[string]*schemaRollup
 
 	stopCh    chan struct{}
 	wg        sync.WaitGroup
 	closeOnce sync.Once
 	closeErr  error
 
-	// Read-query caches. Cache hits and singleflight waiters avoid redundant
-	// SQLite scans during concurrent or frequent dashboard polling.
+	// Read-query caches. Cache hits and ref-counted singleflight waiters avoid redundant
+	// work during concurrent or frequent dashboard polling.
 	statsCache    *ttlCache[Stats]
 	vcStatsCache  *ttlCache[VideoCallStats]
 	calendarCache *ttlCache[[]TimePoint]
@@ -162,13 +278,18 @@ type Tracker struct {
 }
 
 type inflightCall[T any] struct {
-	done chan struct{}
-	val  T
+	done    chan struct{}
+	val     T
+	err     error
+	waiters int
+	stale   bool
+	cancel  context.CancelFunc
 }
 
-// ttlCache is a key->value cache with per-call TTL and per-key singleflight
-// deduplication. Computation runs outside the cache lock so a slow query never
-// blocks other keys.
+// ttlCache is a key->value cache with per-call TTL and ref-counted context-aware
+// singleflight deduplication. If all waiting callers cancel their contexts, the
+// underlying computation context is canceled immediately and canceled results
+// are never cached.
 type ttlCache[T any] struct {
 	mu       sync.Mutex
 	m        map[string]ttlEntry[T]
@@ -189,49 +310,138 @@ func newTTLCache[T any]() *ttlCache[T] {
 }
 
 func (c *ttlCache[T]) getOrCompute(key string, ttl time.Duration, fn func() T) T {
+	val, _ := c.getOrComputeContext(context.Background(), key, ttl, func(context.Context) (T, error) {
+		return fn(), nil
+	})
+	return val
+}
+
+func (c *ttlCache[T]) getOrComputeContext(
+	ctx context.Context,
+	key string,
+	ttl time.Duration,
+	fn func(context.Context) (T, error),
+) (T, error) {
+	if err := ctx.Err(); err != nil {
+		var zero T
+		return zero, err
+	}
+
 	c.mu.Lock()
 	if e, ok := c.m[key]; ok && time.Now().Before(e.expiry) {
+		val := e.val
 		c.mu.Unlock()
-		return e.val
+		return val, nil
 	}
-	if call, ok := c.inflight[key]; ok {
-		c.mu.Unlock()
-		<-call.done
-		return call.val
+
+	call, exists := c.inflight[key]
+	if !exists {
+		if err := ctx.Err(); err != nil {
+			c.mu.Unlock()
+			var zero T
+			return zero, err
+		}
+		workCtx, workCancel := context.WithCancel(context.Background())
+		call = &inflightCall[T]{
+			done:    make(chan struct{}),
+			waiters: 1,
+			cancel:  workCancel,
+		}
+		gen := c.gen
+		c.inflight[key] = call
+		go c.runInflight(key, gen, ttl, workCtx, call, fn)
+	} else {
+		call.waiters++
 	}
-	call := &inflightCall[T]{done: make(chan struct{})}
-	gen := c.gen
-	c.inflight[key] = call
 	c.mu.Unlock()
 
-	completed := false
-	defer func() {
-		if !completed {
-			c.mu.Lock()
-			delete(c.inflight, key)
-			close(call.done)
-			c.mu.Unlock()
+	select {
+	case <-call.done:
+		if call.err != nil {
+			var zero T
+			return zero, call.err
 		}
+		return call.val, nil
+	case <-ctx.Done():
+		c.mu.Lock()
+		call.waiters--
+		shouldCancel := call.waiters <= 0
+		if shouldCancel {
+			if c.inflight[key] == call {
+				delete(c.inflight, key)
+			}
+		}
+		c.mu.Unlock()
+		if shouldCancel {
+			call.cancel()
+		}
+		var zero T
+		return zero, ctx.Err()
+	}
+}
+
+func (c *ttlCache[T]) runInflight(
+	key string,
+	gen uint64,
+	ttl time.Duration,
+	workCtx context.Context,
+	call *inflightCall[T],
+	fn func(context.Context) (T, error),
+) {
+	defer call.cancel()
+	var val T
+	var err error
+	panicked := true
+	defer func() {
+		c.mu.Lock()
+		if panicked {
+			call.err = errors.New("inflight computation panicked")
+		} else {
+			call.val = val
+			call.err = err
+			if err == nil && workCtx.Err() == nil && !call.stale && c.gen == gen {
+				c.m[key] = ttlEntry[T]{val: val, expiry: time.Now().Add(ttl)}
+			}
+		}
+		if c.inflight[key] == call {
+			delete(c.inflight, key)
+		}
+		close(call.done)
+		c.mu.Unlock()
 	}()
 
-	v := fn()
-
-	c.mu.Lock()
-	call.val = v
-	if c.gen == gen {
-		c.m[key] = ttlEntry[T]{val: v, expiry: time.Now().Add(ttl)}
-	}
-	delete(c.inflight, key)
-	close(call.done)
-	completed = true
-	c.mu.Unlock()
-	return v
+	val, err = fn(workCtx)
+	panicked = false
 }
 
 func (c *ttlCache[T]) clear() {
 	c.mu.Lock()
 	c.gen++
 	clear(c.m)
+	for _, call := range c.inflight {
+		call.stale = true
+	}
+	c.mu.Unlock()
+}
+
+func (c *ttlCache[T]) deleteByPrefix(prefixes ...string) {
+	c.mu.Lock()
+	for k := range c.m {
+		for _, p := range prefixes {
+			if strings.HasPrefix(k, p) {
+				delete(c.m, k)
+				break
+			}
+		}
+	}
+	for k, call := range c.inflight {
+		for _, p := range prefixes {
+			if strings.HasPrefix(k, p) {
+				call.stale = true
+				break
+			}
+		}
+	}
 	c.mu.Unlock()
 }
 
@@ -262,9 +472,41 @@ func normalizeRange(timeRange, defaultRange string) string {
 	}
 }
 
+func statsTTLForRange(timeRange string) time.Duration {
+	switch timeRange {
+	case "7d":
+		return 15 * time.Second
+	case "30d", "1y":
+		return 45 * time.Second
+	default: // "1h", "24h"
+		return 2 * time.Second
+	}
+}
+
+func statsBucketSecondsForRange(timeRange string) int {
+	switch timeRange {
+	case "7d", "30d":
+		return 3600
+	case "1y":
+		return 86400
+	default:
+		return 60
+	}
+}
+
+func vcBucketSecondsForRange(timeRange string) int {
+	switch timeRange {
+	case "1h":
+		return 60
+	case "7d", "30d", "1y":
+		return 86400
+	default:
+		return 3600
+	}
+}
+
 // NewTracker creates a new Tracker instance and initializes DB.
 func NewTracker() *Tracker {
-	// Determine data directory
 	dataDir := os.Getenv("XDG_DATA_HOME")
 	if dataDir == "" {
 		home, err := os.UserHomeDir()
@@ -293,7 +535,6 @@ func NewTracker() *Tracker {
 			if err := os.Rename(legacyPath, hostPath); err != nil {
 				log.Fatalf("Failed to migrate database: %v", err)
 			}
-			// Also migrate sidecar files
 			for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 				old := legacyPath + suffix
 				if _, err := os.Stat(old); err == nil {
@@ -311,21 +552,18 @@ func NewTracker() *Tracker {
 	// Pin to 1 connection so ATTACH and TEMP VIEWs are visible to all queries.
 	db.SetMaxOpenConns(1)
 
-	// WAL keeps readers from blocking the periodic writer and is markedly
-	// cheaper than the default rollback journal. synchronous=NORMAL is safe
-	// under WAL and avoids an fsync per transaction. busy_timeout prevents
-	// transient SQLITE_BUSY errors from surfacing as failed flushes.
 	for _, pragma := range []string{
 		"PRAGMA journal_mode=WAL;",
 		"PRAGMA synchronous=NORMAL;",
 		"PRAGMA busy_timeout=5000;",
+		"PRAGMA cache_size=-32000;",
+		"PRAGMA temp_store=MEMORY;",
 	} {
 		if _, err := db.Exec(pragma); err != nil {
 			log.Printf("Failed to set %q: %v", pragma, err)
 		}
 	}
 
-	// Create tables
 	_, err = db.Exec(`
 		CREATE TABLE IF NOT EXISTS keystrokes (
 			minute INTEGER,
@@ -357,15 +595,18 @@ func NewTracker() *Tracker {
 		hostname:          hostname,
 		attached:          make(map[string]string),
 		pendingKeystrokes: make(map[keystrokeBucket]int),
+		keyIDs:            make(map[string]uint32, 64),
+		rollups:           make(map[string]*schemaRollup),
 		stopCh:            make(chan struct{}),
 		statsCache:        newTTLCache[Stats](),
 		vcStatsCache:      newTTLCache[VideoCallStats](),
 		calendarCache:     newTTLCache[[]TimePoint](),
 		heatmapCache:      newTTLCache[[]HeatmapPoint](),
 	}
+	t.dbMu.init()
 
-	// Create initial views once, then attach any existing peer DBs (which will
-	// recreate views only if peers were actually attached).
+	// Warm local rollup, create initial views once, and attach any existing peer DBs.
+	_, _ = t.ensureSchemaRollupLocked(context.Background(), "main", "")
 	t.publishPeersLocked()
 	t.recreateViews()
 	t.refreshAttachedLocked()
@@ -385,6 +626,7 @@ func (t *Tracker) Close() error {
 		t.Flush()
 
 		t.dbMu.Lock()
+		t.closed = true
 		t.closeErr = t.db.Close()
 		t.dbMu.Unlock()
 	})
@@ -396,6 +638,11 @@ func (t *Tracker) invalidateCaches() {
 	t.vcStatsCache.clear()
 	t.calendarCache.clear()
 	t.heatmapCache.clear()
+}
+
+func (t *Tracker) invalidateLiveRangeCaches() {
+	t.statsCache.deleteByPrefix("1h|", "24h|")
+	t.vcStatsCache.deleteByPrefix("1h|", "24h|")
 }
 
 func (t *Tracker) refreshLoop() {
@@ -420,6 +667,9 @@ func (t *Tracker) refreshLoop() {
 func (t *Tracker) refreshAttached() {
 	t.dbMu.Lock()
 	defer t.dbMu.Unlock()
+	if t.closed {
+		return
+	}
 	t.refreshAttachedLocked()
 }
 
@@ -431,7 +681,6 @@ func (t *Tracker) refreshAttachedLocked() {
 	}
 
 	ownFile := t.hostname + ".db"
-	// Build set of current DB files (excluding own and legacy)
 	current := make(map[string]bool)
 	for _, m := range matches {
 		base := filepath.Base(m)
@@ -450,11 +699,12 @@ func (t *Tracker) refreshAttachedLocked() {
 				log.Printf("Failed to detach %s: %v", alias, err)
 			}
 			delete(t.attached, fname)
+			delete(t.rollups, alias)
 			changed = true
 		}
 	}
 
-	// Attach new DB files
+	// Attach new DB files (read-only usage: never write to attached peer schemas)
 	for fname := range current {
 		if _, ok := t.attached[fname]; ok {
 			continue
@@ -471,6 +721,7 @@ func (t *Tracker) refreshAttachedLocked() {
 			continue
 		}
 		t.attached[fname] = alias
+		_, _ = t.ensureSchemaRollupLocked(context.Background(), alias, path)
 		changed = true
 		log.Printf("Attached %s as %s", fname, alias)
 	}
@@ -482,10 +733,9 @@ func (t *Tracker) refreshAttachedLocked() {
 	}
 }
 
-type machineTables struct {
-	keystrokes   string
-	mouseMetrics string
-	videoCalls   string
+type schemaSpec struct {
+	schema string
+	dbPath string
 }
 
 func (t *Tracker) publishPeersLocked() {
@@ -497,6 +747,20 @@ func (t *Tracker) publishPeersLocked() {
 		}
 	}
 	t.knownPeers.Store(&peers)
+	machines := t.machinesLocked()
+	t.machinesSnap.Store(&machines)
+}
+
+func (t *Tracker) currentMachines() []string {
+	if snap := t.machinesSnap.Load(); snap != nil {
+		out := make([]string, len(*snap))
+		copy(out, *snap)
+		return out
+	}
+	if t.hostname != "" {
+		return []string{t.hostname}
+	}
+	return []string{}
 }
 
 func (t *Tracker) normalizeMachine(machine string) string {
@@ -514,35 +778,40 @@ func (t *Tracker) normalizeMachine(machine string) string {
 	return "all"
 }
 
-// resolveTablesLocked strictly whitelists machine against t.hostname and t.attached.
-// Untrusted strings never reach SQL table identifiers; unknown values fall back to "all".
-func (t *Tracker) resolveTablesLocked(machine string) (string, machineTables) {
-	all := machineTables{
-		keystrokes:   "all_keystrokes",
-		mouseMetrics: "all_mouse_metrics",
-		videoCalls:   "all_video_calls",
-	}
-	if machine == "" || machine == "all" {
-		return "all", all
-	}
-	if machine == t.hostname {
-		return t.hostname, machineTables{
-			keystrokes:   "main.keystrokes",
-			mouseMetrics: "main.mouse_metrics",
-			videoCalls:   "main.video_calls",
+// resolveSchemasLocked strictly whitelists machine against t.hostname and t.attached.
+// Untrusted strings never reach SQL identifiers; unknown values fall back to "all".
+func (t *Tracker) resolveSchemasLocked(machine string) (string, []schemaSpec) {
+	if machine != "" && machine != "all" {
+		if machine == t.hostname {
+			return t.hostname, []schemaSpec{{schema: "main"}}
 		}
-	}
-	for fname, alias := range t.attached {
-		peer := strings.TrimSuffix(fname, ".db")
-		if peer != "" && peer == machine {
-			return peer, machineTables{
-				keystrokes:   alias + ".keystrokes",
-				mouseMetrics: alias + ".mouse_metrics",
-				videoCalls:   alias + ".video_calls",
+		for fname, alias := range t.attached {
+			peer := strings.TrimSuffix(fname, ".db")
+			if peer != "" && peer == machine {
+				return peer, []schemaSpec{{
+					schema: alias,
+					dbPath: filepath.Join(t.dataDir, fname),
+				}}
 			}
 		}
 	}
-	return "all", all
+
+	specs := make([]schemaSpec, 0, 1+len(t.attached))
+	specs = append(specs, schemaSpec{schema: "main"})
+	if len(t.attached) > 0 {
+		fnames := make([]string, 0, len(t.attached))
+		for fname := range t.attached {
+			fnames = append(fnames, fname)
+		}
+		slices.Sort(fnames)
+		for _, fname := range fnames {
+			specs = append(specs, schemaSpec{
+				schema: t.attached[fname],
+				dbPath: filepath.Join(t.dataDir, fname),
+			})
+		}
+	}
+	return "all", specs
 }
 
 func (t *Tracker) machinesLocked() []string {
@@ -589,6 +858,569 @@ func isSpecialKey(key string) bool {
 	return key == " " || isBracketedToken(key)
 }
 
+func classifyKeyFlags(key string) keyFlags {
+	var f keyFlags
+	if isPrintableKey(key) {
+		f |= keyFlagPrintable
+	}
+	if isCharKey(key) {
+		f |= keyFlagChar
+	}
+	if isSpecialKey(key) {
+		f |= keyFlagSpecial
+	}
+	if key == "[BACKSPACE]" {
+		f |= keyFlagBackspace
+	}
+	return f
+}
+
+func (t *Tracker) internKeyLocked(key string) uint32 {
+	if id, ok := t.keyIDs[key]; ok {
+		return id
+	}
+	id := uint32(len(t.keyNames))
+	t.keyNames = append(t.keyNames, key)
+	t.keyFlags = append(t.keyFlags, classifyKeyFlags(key))
+	t.keyIDs[key] = id
+	return id
+}
+
+func floorHour(ts int64) int64 {
+	if ts >= 0 {
+		return (ts / 3600) * 3600
+	}
+	return ((ts - 3599) / 3600) * 3600
+}
+
+func ceilHour(ts int64) int64 {
+	fh := floorHour(ts)
+	if fh == ts {
+		return ts
+	}
+	return fh + 3600
+}
+
+func statFileStamp(path string) fileStatStamp {
+	if path == "" {
+		return fileStatStamp{}
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return fileStatStamp{}
+	}
+	return fileStatStamp{
+		exists:  true,
+		size:    st.Size(),
+		modNano: st.ModTime().UnixNano(),
+	}
+}
+
+func (t *Tracker) readSchemaWatermarkLocked(ctx context.Context, schema, dbPath string) (schemaWatermark, error) {
+	var wm schemaWatermark
+	if schema == "main" {
+		if err := t.db.QueryRowContext(ctx, "SELECT total_changes()").Scan(&wm.totalChanges); err != nil {
+			return wm, err
+		}
+	} else if dbPath != "" {
+		wm.dbStat = statFileStamp(dbPath)
+		wm.walStat = statFileStamp(dbPath + "-wal")
+	}
+	if err := t.db.QueryRowContext(ctx, "PRAGMA "+schema+".data_version").Scan(&wm.dataVersion); err != nil {
+		return wm, err
+	}
+	return wm, nil
+}
+
+func (t *Tracker) ensureRollupsLocked(ctx context.Context, specs []schemaSpec) ([]*schemaRollup, error) {
+	out := make([]*schemaRollup, 0, len(specs))
+	for _, sp := range specs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		r, err := t.ensureSchemaRollupLocked(ctx, sp.schema, sp.dbPath)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (t *Tracker) ensureSchemaRollupLocked(ctx context.Context, schema, dbPath string) (*schemaRollup, error) {
+	wm, err := t.readSchemaWatermarkLocked(ctx, schema, dbPath)
+	if err != nil {
+		return nil, err
+	}
+	if existing, ok := t.rollups[schema]; ok && existing.loaded && existing.watermark == wm {
+		return existing, nil
+	}
+
+	built, err := t.loadSchemaRollupLocked(ctx, schema, dbPath, wm)
+	if err != nil {
+		return nil, err
+	}
+	t.rollups[schema] = built
+	return built, nil
+}
+
+func (t *Tracker) loadSchemaRollupLocked(
+	ctx context.Context,
+	schema, dbPath string,
+	wm schemaWatermark,
+) (*schemaRollup, error) {
+	r := &schemaRollup{
+		schema:    schema,
+		dbPath:    dbPath,
+		loaded:    true,
+		watermark: wm,
+	}
+
+	// 1. Single clustered scan of <schema>.keystrokes (PRIMARY KEY (minute, key_char) WITHOUT ROWID).
+	rowsKS, err := t.db.QueryContext(ctx, "SELECT minute, key_char, count FROM "+schema+".keystrokes")
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		hasMin      bool
+		curMin      int64
+		curMinKeys  int
+		curMinAct   bool
+		hasHour     bool
+		curHour     int64
+		hourAcc     = make([]int, len(t.keyNames)+64)
+		touchedIDs  = make([]uint32, 0, 64)
+		countsArena = make([]keyIDCount, 0, 1024)
+		dayCur      localDayCursor
+		needDaySort bool
+		rowNum      int
+	)
+
+	addMinToDays := func(minute int64, keys int) {
+		midUnix, _, _ := dayCur.resolve(minute)
+		nDays := len(r.days)
+		if nDays > 0 && r.days[nDays-1].Time == midUnix {
+			r.days[nDays-1].Count += keys
+		} else {
+			if nDays > 0 && midUnix < r.days[nDays-1].Time {
+				needDaySort = true
+			}
+			r.days = append(r.days, TimePoint{Time: midUnix, Count: keys})
+		}
+	}
+
+	flushHour := func() {
+		if !hasHour || len(touchedIDs) == 0 {
+			touchedIDs = touchedIDs[:0]
+			return
+		}
+		start := len(countsArena)
+		for _, id := range touchedIDs {
+			cnt := hourAcc[id]
+			hourAcc[id] = 0
+			if cnt != 0 {
+				countsArena = append(countsArena, keyIDCount{keyID: id, count: cnt})
+			}
+		}
+		touchedIDs = touchedIDs[:0]
+		end := len(countsArena)
+		if end > start {
+			r.hours = append(r.hours, hourKeySlice{
+				hour:   curHour,
+				counts: countsArena[start:end:end],
+			})
+		}
+	}
+
+	for rowsKS.Next() {
+		rowNum++
+		if (rowNum&4095) == 0 && ctx.Err() != nil {
+			rowsKS.Close()
+			return nil, ctx.Err()
+		}
+		var minute int64
+		var key string
+		var count int
+		if err := rowsKS.Scan(&minute, &key, &count); err != nil {
+			rowsKS.Close()
+			return nil, err
+		}
+
+		if !hasMin {
+			hasMin = true
+			curMin = minute
+		} else if minute != curMin {
+			r.minutes = append(r.minutes, keyMinuteEntry{
+				minute: curMin,
+				keys:   curMinKeys,
+				active: curMinAct,
+			})
+			addMinToDays(curMin, curMinKeys)
+			curMin = minute
+			curMinKeys = 0
+			curMinAct = false
+		}
+		curMinKeys += count
+		if count > 0 {
+			curMinAct = true
+		}
+
+		hr := floorHour(minute)
+		if !hasHour {
+			hasHour = true
+			curHour = hr
+		} else if hr != curHour {
+			flushHour()
+			curHour = hr
+		}
+
+		if count != 0 {
+			id := t.internKeyLocked(key)
+			if int(id) >= len(hourAcc) {
+				grow := make([]int, int(id)+64-len(hourAcc))
+				hourAcc = append(hourAcc, grow...)
+			}
+			if hourAcc[id] == 0 {
+				touchedIDs = append(touchedIDs, id)
+			}
+			hourAcc[id] += count
+		}
+	}
+	if err := rowsKS.Err(); err != nil {
+		rowsKS.Close()
+		return nil, err
+	}
+	rowsKS.Close()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	if hasMin {
+		r.minutes = append(r.minutes, keyMinuteEntry{
+			minute: curMin,
+			keys:   curMinKeys,
+			active: curMinAct,
+		})
+		addMinToDays(curMin, curMinKeys)
+	}
+	if needDaySort {
+		byDay := make(map[int64]int, len(r.days))
+		for _, pt := range r.days {
+			byDay[pt.Time] += pt.Count
+		}
+		r.days = r.days[:0]
+		for ts, cnt := range byDay {
+			r.days = append(r.days, TimePoint{Time: ts, Count: cnt})
+		}
+		slices.SortFunc(r.days, func(a, b TimePoint) int {
+			return cmp.Compare(a.Time, b.Time)
+		})
+	}
+	if hasHour {
+		flushHour()
+	}
+
+	// 2. Single clustered scan of <schema>.mouse_metrics (PRIMARY KEY (minute, metric_name) WITHOUT ROWID).
+	rowsMouse, err := t.db.QueryContext(ctx, "SELECT minute, metric_name, value FROM "+schema+".mouse_metrics")
+	if err != nil {
+		return nil, err
+	}
+
+	var (
+		hasMouseMin bool
+		curMouse    mouseMinuteEntry
+	)
+	rowNum = 0
+	for rowsMouse.Next() {
+		rowNum++
+		if (rowNum&4095) == 0 && ctx.Err() != nil {
+			rowsMouse.Close()
+			return nil, ctx.Err()
+		}
+		var minute int64
+		var name string
+		var val float64
+		if err := rowsMouse.Scan(&minute, &name, &val); err != nil {
+			rowsMouse.Close()
+			return nil, err
+		}
+		if !hasMouseMin {
+			hasMouseMin = true
+			curMouse = mouseMinuteEntry{minute: minute}
+		} else if minute != curMouse.minute {
+			r.mouse = append(r.mouse, curMouse)
+			curMouse = mouseMinuteEntry{minute: minute}
+		}
+		if val > 0 {
+			curMouse.active = true
+		}
+		switch name {
+		case "distance":
+			curMouse.dist += val
+		case "clicks_left":
+			curMouse.clicksLeft += val
+		case "clicks_right":
+			curMouse.clicksRight += val
+		case "scroll":
+			curMouse.scroll += val
+		}
+	}
+	if err := rowsMouse.Err(); err != nil {
+		rowsMouse.Close()
+		return nil, err
+	}
+	rowsMouse.Close()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if hasMouseMin {
+		r.mouse = append(r.mouse, curMouse)
+	}
+
+	// 3. Single clustered scan of <schema>.video_calls (minute INTEGER PRIMARY KEY).
+	rowsCalls, err := t.db.QueryContext(
+		ctx,
+		"SELECT minute, COALESCE(in_call, 0), COALESCE(camera_active, 0), COALESCE(microphone_active, 0), COALESCE(app, '') "+
+			"FROM "+schema+".video_calls ORDER BY minute ASC",
+	)
+	if err != nil {
+		return nil, err
+	}
+	rowNum = 0
+	for rowsCalls.Next() {
+		rowNum++
+		if (rowNum&4095) == 0 && ctx.Err() != nil {
+			rowsCalls.Close()
+			return nil, ctx.Err()
+		}
+		var minute int64
+		var inCall, cam, mic int
+		var app string
+		if err := rowsCalls.Scan(&minute, &inCall, &cam, &mic, &app); err != nil {
+			rowsCalls.Close()
+			return nil, err
+		}
+		r.calls = append(r.calls, callMinuteEntry{
+			minute: minute,
+			inCall: inCall == 1,
+			cam:    cam == 1,
+			mic:    mic == 1,
+			app:    app,
+		})
+	}
+	if err := rowsCalls.Err(); err != nil {
+		rowsCalls.Close()
+		return nil, err
+	}
+	rowsCalls.Close()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	return r, nil
+}
+
+func (t *Tracker) mainRollupIfSyncedLocked() *schemaRollup {
+	r, ok := t.rollups["main"]
+	if !ok || !r.loaded {
+		return nil
+	}
+	wm, err := t.readSchemaWatermarkLocked(context.Background(), "main", "")
+	if err != nil || wm != r.watermark {
+		r.loaded = false
+		return nil
+	}
+	return r
+}
+
+func (t *Tracker) refreshMainRollupWatermarkLocked(r *schemaRollup) {
+	if r == nil {
+		return
+	}
+	wm, err := t.readSchemaWatermarkLocked(context.Background(), "main", "")
+	if err != nil {
+		r.loaded = false
+		return
+	}
+	r.watermark = wm
+}
+
+func (t *Tracker) applyKeystrokesToRollupLocked(r *schemaRollup, ks map[keystrokeBucket]int) {
+	var dayCur localDayCursor
+	for bucket, count := range ks {
+		if count <= 0 {
+			continue
+		}
+		// Update r.minutes
+		nMin := len(r.minutes)
+		if nMin == 0 || bucket.minute > r.minutes[nMin-1].minute {
+			r.minutes = append(r.minutes, keyMinuteEntry{
+				minute: bucket.minute,
+				keys:   count,
+				active: true,
+			})
+		} else if r.minutes[nMin-1].minute == bucket.minute {
+			r.minutes[nMin-1].keys += count
+			r.minutes[nMin-1].active = true
+		} else {
+			idx, found := slices.BinarySearchFunc(r.minutes, bucket.minute, func(e keyMinuteEntry, target int64) int {
+				return cmp.Compare(e.minute, target)
+			})
+			if found {
+				r.minutes[idx].keys += count
+				r.minutes[idx].active = true
+			} else {
+				r.minutes = slices.Insert(r.minutes, idx, keyMinuteEntry{
+					minute: bucket.minute,
+					keys:   count,
+					active: true,
+				})
+			}
+		}
+
+		// Update r.days
+		midUnix, _, _ := dayCur.resolve(bucket.minute)
+		nDays := len(r.days)
+		if nDays == 0 || midUnix > r.days[nDays-1].Time {
+			r.days = append(r.days, TimePoint{Time: midUnix, Count: count})
+		} else if r.days[nDays-1].Time == midUnix {
+			r.days[nDays-1].Count += count
+		} else {
+			idx, found := slices.BinarySearchFunc(r.days, midUnix, func(e TimePoint, target int64) int {
+				return cmp.Compare(e.Time, target)
+			})
+			if found {
+				r.days[idx].Count += count
+			} else {
+				r.days = slices.Insert(r.days, idx, TimePoint{Time: midUnix, Count: count})
+			}
+		}
+
+		// Update r.hours
+		hr := floorHour(bucket.minute)
+		keyID := t.internKeyLocked(bucket.key)
+		nHr := len(r.hours)
+		if nHr == 0 || hr > r.hours[nHr-1].hour {
+			r.hours = append(r.hours, hourKeySlice{
+				hour:   hr,
+				counts: []keyIDCount{{keyID: keyID, count: count}},
+			})
+		} else if r.hours[nHr-1].hour == hr {
+			r.hours[nHr-1].counts = addKeyIDCount(r.hours[nHr-1].counts, keyID, count)
+		} else {
+			idx, found := slices.BinarySearchFunc(r.hours, hr, func(e hourKeySlice, target int64) int {
+				return cmp.Compare(e.hour, target)
+			})
+			if found {
+				r.hours[idx].counts = addKeyIDCount(r.hours[idx].counts, keyID, count)
+			} else {
+				r.hours = slices.Insert(r.hours, idx, hourKeySlice{
+					hour:   hr,
+					counts: []keyIDCount{{keyID: keyID, count: count}},
+				})
+			}
+		}
+	}
+}
+
+func addKeyIDCount(counts []keyIDCount, keyID uint32, count int) []keyIDCount {
+	for i := range counts {
+		if counts[i].keyID == keyID {
+			counts[i].count += count
+			return counts
+		}
+	}
+	return append(counts, keyIDCount{keyID: keyID, count: count})
+}
+
+func applyMouseToRollup(r *schemaRollup, minute int64, ms mouseSnapshot) {
+	if ms.dist <= 0 && ms.clicksLeft <= 0 && ms.clicksRight <= 0 && ms.scroll <= 0 {
+		return
+	}
+	addTo := func(e *mouseMinuteEntry) {
+		if ms.dist > 0 {
+			e.dist += ms.dist
+			e.active = true
+		}
+		if ms.clicksLeft > 0 {
+			e.clicksLeft += float64(ms.clicksLeft)
+			e.active = true
+		}
+		if ms.clicksRight > 0 {
+			e.clicksRight += float64(ms.clicksRight)
+			e.active = true
+		}
+		if ms.scroll > 0 {
+			e.scroll += float64(ms.scroll)
+			e.active = true
+		}
+	}
+
+	n := len(r.mouse)
+	if n == 0 || minute > r.mouse[n-1].minute {
+		entry := mouseMinuteEntry{minute: minute}
+		addTo(&entry)
+		r.mouse = append(r.mouse, entry)
+		return
+	}
+	if r.mouse[n-1].minute == minute {
+		addTo(&r.mouse[n-1])
+		return
+	}
+	idx, found := slices.BinarySearchFunc(r.mouse, minute, func(e mouseMinuteEntry, target int64) int {
+		return cmp.Compare(e.minute, target)
+	})
+	if found {
+		addTo(&r.mouse[idx])
+	} else {
+		entry := mouseMinuteEntry{minute: minute}
+		addTo(&entry)
+		r.mouse = slices.Insert(r.mouse, idx, entry)
+	}
+}
+
+func applyVideoCallToRollup(r *schemaRollup, minute int64, inCall, cam, mic bool, app string) {
+	mergeInto := func(e *callMinuteEntry) {
+		e.inCall = e.inCall || inCall
+		e.cam = e.cam || cam
+		e.mic = e.mic || mic
+		if app != "" {
+			e.app = app
+		}
+	}
+
+	n := len(r.calls)
+	if n == 0 || minute > r.calls[n-1].minute {
+		r.calls = append(r.calls, callMinuteEntry{
+			minute: minute,
+			inCall: inCall,
+			cam:    cam,
+			mic:    mic,
+			app:    app,
+		})
+		return
+	}
+	if r.calls[n-1].minute == minute {
+		mergeInto(&r.calls[n-1])
+		return
+	}
+	idx, found := slices.BinarySearchFunc(r.calls, minute, func(e callMinuteEntry, target int64) int {
+		return cmp.Compare(e.minute, target)
+	})
+	if found {
+		mergeInto(&r.calls[idx])
+	} else {
+		r.calls = slices.Insert(r.calls, idx, callMinuteEntry{
+			minute: minute,
+			inCall: inCall,
+			cam:    cam,
+			mic:    mic,
+			app:    app,
+		})
+	}
+}
+
 func (t *Tracker) recreateViews() {
 	t.viewRecreations++
 
@@ -618,10 +1450,6 @@ func (t *Tracker) recreateViews() {
 		}
 	}
 
-	// Deduplicate overlapping call minutes across federated peers so concurrent
-	// machines in the same call (or idle laptops detecting a call) never
-	// double-count TotalMinutes, CameraMinutes, MicrophoneMinutes, DailyMinutes,
-	// AvgCallMinutesPerDay, or GetVideoCallHeatmap.
 	_, _ = t.db.Exec("DROP VIEW IF EXISTS all_video_calls")
 	vcCols := tableCols["video_calls"]
 	var vcQuery string
@@ -724,6 +1552,35 @@ func (t *Tracker) Increment(key string) {
 	t.bufMu.Unlock()
 }
 
+func (t *Tracker) hasPendingInput() bool {
+	t.bufMu.Lock()
+	pending := len(t.pendingKeystrokes) > 0 ||
+		t.mouseDist > 0 ||
+		t.mouseClicksLeft > 0 ||
+		t.mouseClicksRight > 0 ||
+		t.mouseScroll > 0
+	t.bufMu.Unlock()
+	return pending
+}
+
+func (t *Tracker) flushIfPendingContext(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !t.hasPendingInput() {
+		return nil
+	}
+	if err := t.dbMu.LockContext(ctx); err != nil {
+		return err
+	}
+	defer t.dbMu.Unlock()
+	if t.closed {
+		return errTrackerClosed
+	}
+	t.flushLocked()
+	return nil
+}
+
 func (t *Tracker) flushLoop() {
 	defer t.wg.Done()
 	ticker := time.NewTicker(5 * time.Second)
@@ -738,14 +1595,22 @@ func (t *Tracker) flushLoop() {
 				return
 			default:
 			}
-			t.Flush()
+			if t.hasPendingInput() {
+				t.Flush()
+			}
 		}
 	}
 }
 
 func (t *Tracker) Flush() {
+	if !t.hasPendingInput() {
+		return
+	}
 	t.dbMu.Lock()
 	defer t.dbMu.Unlock()
+	if t.closed {
+		return
+	}
 	t.flushLocked()
 }
 
@@ -770,8 +1635,41 @@ func (t *Tracker) flushLocked() {
 	t.mouseScroll = 0
 	t.bufMu.Unlock()
 
-	t.flushKeystrokesLocked(ks)
-	t.flushMouseLocked(ms)
+	hasKS := len(ks) > 0
+	hasMS := ms.dist > 0 || ms.clicksLeft > 0 || ms.clicksRight > 0 || ms.scroll > 0
+	if !hasKS && !hasMS {
+		return
+	}
+
+	syncedRollup := t.mainRollupIfSyncedLocked()
+
+	ksOK := true
+	if hasKS {
+		ksOK = t.flushKeystrokesLocked(ks)
+	}
+	var mouseBucket int64
+	msOK := true
+	if hasMS {
+		mouseBucket, msOK = t.flushMouseLocked(ms)
+	}
+
+	if syncedRollup != nil {
+		if ksOK && msOK {
+			if hasKS {
+				t.applyKeystrokesToRollupLocked(syncedRollup, ks)
+			}
+			if hasMS {
+				applyMouseToRollup(syncedRollup, mouseBucket, ms)
+			}
+			t.refreshMainRollupWatermarkLocked(syncedRollup)
+		} else {
+			syncedRollup.loaded = false
+		}
+	}
+
+	if (hasKS && ksOK) || (hasMS && msOK) {
+		t.invalidateLiveRangeCaches()
+	}
 }
 
 func (t *Tracker) restoreKeystrokes(ks map[keystrokeBucket]int) {
@@ -797,16 +1695,16 @@ func (t *Tracker) restoreMouse(ms mouseSnapshot) {
 	t.bufMu.Unlock()
 }
 
-func (t *Tracker) flushKeystrokesLocked(ks map[keystrokeBucket]int) {
+func (t *Tracker) flushKeystrokesLocked(ks map[keystrokeBucket]int) bool {
 	if len(ks) == 0 {
-		return
+		return true
 	}
 
 	tx, err := t.db.Begin()
 	if err != nil {
 		log.Printf("Failed to begin keystroke flush: %v", err)
 		t.restoreKeystrokes(ks)
-		return
+		return false
 	}
 
 	stmt, err := tx.Prepare(`
@@ -817,7 +1715,7 @@ func (t *Tracker) flushKeystrokesLocked(ks map[keystrokeBucket]int) {
 		_ = tx.Rollback()
 		log.Printf("Failed to prepare keystroke flush: %v", err)
 		t.restoreKeystrokes(ks)
-		return
+		return false
 	}
 
 	total := 0
@@ -830,7 +1728,7 @@ func (t *Tracker) flushKeystrokesLocked(ks map[keystrokeBucket]int) {
 			_ = tx.Rollback()
 			log.Printf("Failed to flush keystroke %q: %v", bucket.key, err)
 			t.restoreKeystrokes(ks)
-			return
+			return false
 		}
 		total += count
 	}
@@ -839,23 +1737,24 @@ func (t *Tracker) flushKeystrokesLocked(ks map[keystrokeBucket]int) {
 		_ = tx.Rollback()
 		log.Printf("Failed to close keystroke flush statement: %v", err)
 		t.restoreKeystrokes(ks)
-		return
+		return false
 	}
 
 	if err := tx.Commit(); err != nil {
 		log.Printf("Failed to commit keystroke flush: %v", err)
 		t.restoreKeystrokes(ks)
-		return
+		return false
 	}
 
 	if total > 0 {
 		keystrokesTotal.Add(float64(total))
 	}
+	return true
 }
 
-func (t *Tracker) flushMouseLocked(ms mouseSnapshot) {
+func (t *Tracker) flushMouseLocked(ms mouseSnapshot) (int64, bool) {
 	if ms.dist <= 0 && ms.clicksLeft <= 0 && ms.clicksRight <= 0 && ms.scroll <= 0 {
-		return
+		return 0, true
 	}
 
 	bucket := time.Now().Truncate(time.Minute).Unix()
@@ -874,7 +1773,7 @@ func (t *Tracker) flushMouseLocked(ms mouseSnapshot) {
 	if err != nil {
 		log.Printf("Failed to begin mouse flush: %v", err)
 		t.restoreMouse(ms)
-		return
+		return bucket, false
 	}
 
 	stmt, err := tx.Prepare(`
@@ -885,7 +1784,7 @@ func (t *Tracker) flushMouseLocked(ms mouseSnapshot) {
 		_ = tx.Rollback()
 		log.Printf("Failed to prepare mouse flush: %v", err)
 		t.restoreMouse(ms)
-		return
+		return bucket, false
 	}
 
 	for _, item := range items {
@@ -897,7 +1796,7 @@ func (t *Tracker) flushMouseLocked(ms mouseSnapshot) {
 			_ = tx.Rollback()
 			log.Printf("Failed to flush mouse metric %s: %v", item.name, err)
 			t.restoreMouse(ms)
-			return
+			return bucket, false
 		}
 	}
 
@@ -905,13 +1804,13 @@ func (t *Tracker) flushMouseLocked(ms mouseSnapshot) {
 		_ = tx.Rollback()
 		log.Printf("Failed to close mouse flush statement: %v", err)
 		t.restoreMouse(ms)
-		return
+		return bucket, false
 	}
 
 	if err := tx.Commit(); err != nil {
 		log.Printf("Failed to commit mouse flush: %v", err)
 		t.restoreMouse(ms)
-		return
+		return bucket, false
 	}
 
 	if ms.dist > 0 {
@@ -926,17 +1825,127 @@ func (t *Tracker) flushMouseLocked(ms mouseSnapshot) {
 	if ms.scroll > 0 {
 		mouseScrollTotal.Add(float64(ms.scroll))
 	}
+	return bucket, true
+}
+
+// localDayCursor converts monotonically non-decreasing Unix timestamps to local
+// calendar midnight, hour (0..23), and weekday (0..6) without invoking SQLite
+// strftime(..., 'localtime') per row. Days with a DST transition fall back to
+// Go's time.Local lookup per minute so DST offsets remain 100% exact.
+type localDayCursor struct {
+	valid      bool
+	dayStart   int64
+	dayEnd     int64
+	dow        int
+	uniform24h bool
+}
+
+func (c *localDayCursor) resolve(ts int64) (midnightUnix int64, hour int, dow int) {
+	if c.valid && ts >= c.dayStart && ts < c.dayEnd {
+		if c.uniform24h {
+			return c.dayStart, int((ts - c.dayStart) / 3600), c.dow
+		}
+		tm := time.Unix(ts, 0).In(time.Local)
+		return c.dayStart, tm.Hour(), c.dow
+	}
+	tm := time.Unix(ts, 0).In(time.Local)
+	y, m, d := tm.Date()
+	mid := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+	nextMid := time.Date(y, m, d+1, 0, 0, 0, 0, time.Local)
+	_, off0 := mid.Zone()
+	_, off1 := nextMid.Zone()
+	c.dayStart = mid.Unix()
+	c.dayEnd = nextMid.Unix()
+	c.dow = int(mid.Weekday())
+	c.uniform24h = (c.dayEnd-c.dayStart == 86400) && (off0 == off1)
+	c.valid = true
+	if c.uniform24h && ts >= c.dayStart && ts < c.dayEnd {
+		return c.dayStart, int((ts - c.dayStart) / 3600), c.dow
+	}
+	return c.dayStart, tm.Hour(), int(tm.Weekday())
+}
+
+func lowerBoundKeyMinutes(s []keyMinuteEntry, startTime int64) int {
+	idx, _ := slices.BinarySearchFunc(s, startTime, func(e keyMinuteEntry, target int64) int {
+		return cmp.Compare(e.minute, target)
+	})
+	return idx
+}
+
+func lowerBoundHours(s []hourKeySlice, startHour int64) int {
+	idx, _ := slices.BinarySearchFunc(s, startHour, func(e hourKeySlice, target int64) int {
+		return cmp.Compare(e.hour, target)
+	})
+	return idx
+}
+
+func lowerBoundMouseMinutes(s []mouseMinuteEntry, startTime int64) int {
+	idx, _ := slices.BinarySearchFunc(s, startTime, func(e mouseMinuteEntry, target int64) int {
+		return cmp.Compare(e.minute, target)
+	})
+	return idx
+}
+
+func lowerBoundCallMinutes(s []callMinuteEntry, startTime int64) int {
+	idx, _ := slices.BinarySearchFunc(s, startTime, func(e callMinuteEntry, target int64) int {
+		return cmp.Compare(e.minute, target)
+	})
+	return idx
+}
+
+type schemaCursor struct {
+	r       *schemaRollup
+	kIdx    int
+	mIdx    int
+	cIdx    int
+	nextMin int64
+}
+
+func (c *schemaCursor) updateNext(includeCalls bool) {
+	nm := int64(math.MaxInt64)
+	if c.kIdx < len(c.r.minutes) {
+		nm = c.r.minutes[c.kIdx].minute
+	}
+	if c.mIdx < len(c.r.mouse) && c.r.mouse[c.mIdx].minute < nm {
+		nm = c.r.mouse[c.mIdx].minute
+	}
+	if includeCalls && c.cIdx < len(c.r.calls) && c.r.calls[c.cIdx].minute < nm {
+		nm = c.r.calls[c.cIdx].minute
+	}
+	c.nextMin = nm
+}
+
+func newSchemaCursors(rollups []*schemaRollup, startTime int64, includeCalls bool) []schemaCursor {
+	cursors := make([]schemaCursor, len(rollups))
+	for i, r := range rollups {
+		cIdx := 0
+		if includeCalls {
+			cIdx = lowerBoundCallMinutes(r.calls, startTime)
+		}
+		sc := schemaCursor{
+			r:    r,
+			kIdx: lowerBoundKeyMinutes(r.minutes, startTime),
+			mIdx: lowerBoundMouseMinutes(r.mouse, startTime),
+			cIdx: cIdx,
+		}
+		sc.updateNext(includeCalls)
+		cursors[i] = sc
+	}
+	return cursors
+}
+
+func lowerBoundDays(s []TimePoint, startDay int64) int {
+	idx, _ := slices.BinarySearchFunc(s, startDay, func(e TimePoint, target int64) int {
+		return cmp.Compare(e.Time, target)
+	})
+	return idx
 }
 
 func (t *Tracker) GetMenuStats() MenuStats {
-	t.Flush()
+	_ = t.flushIfPendingContext(context.Background())
 
 	t.dbMu.Lock()
 	defer t.dbMu.Unlock()
-
-	now := time.Now()
-	nowUnix := now.Unix()
-	startTime := now.Add(-24 * time.Hour).Unix()
 
 	stats := MenuStats{
 		Mouse: MouseStats{
@@ -944,90 +1953,170 @@ func (t *Tracker) GetMenuStats() MenuStats {
 			ClicksHistory: make([]TimePoint, 0),
 		},
 	}
+	if t.closed {
+		return stats
+	}
 
-	_ = t.db.QueryRow(`SELECT COALESCE(SUM(count), 0) FROM all_keystrokes WHERE minute >= ?`, startTime).Scan(&stats.Total)
+	_, specs := t.resolveSchemasLocked("all")
+	rollups, err := t.ensureRollupsLocked(context.Background(), specs)
+	if err != nil {
+		return stats
+	}
+
+	now := time.Now()
+	nowUnix := now.Unix()
+	startTime := now.Add(-24 * time.Hour).Unix()
+
+	cursors := newSchemaCursors(rollups, startTime, false)
+	var sumLeft, sumRight, sumScroll, sumDist float64
+
+	for len(cursors) > 0 {
+		nextMin := cursors[0].nextMin
+		for i := 1; i < len(cursors); i++ {
+			if cursors[i].nextMin < nextMin {
+				nextMin = cursors[i].nextMin
+			}
+		}
+		if nextMin == math.MaxInt64 {
+			break
+		}
+
+		minKeys := 0
+		for i := range cursors {
+			c := &cursors[i]
+			if c.nextMin != nextMin {
+				continue
+			}
+			if c.kIdx < len(c.r.minutes) && c.r.minutes[c.kIdx].minute == nextMin {
+				minKeys += c.r.minutes[c.kIdx].keys
+				c.kIdx++
+			}
+			if c.mIdx < len(c.r.mouse) && c.r.mouse[c.mIdx].minute == nextMin {
+				me := c.r.mouse[c.mIdx]
+				sumLeft += me.clicksLeft
+				sumRight += me.clicksRight
+				sumScroll += me.scroll
+				sumDist += me.dist
+				c.mIdx++
+			}
+			c.updateNext(false)
+		}
+
+		if minKeys > 0 {
+			stats.Total += minKeys
+			stats.KPM.ActiveMinutes++
+			if minKeys > stats.KPM.Max {
+				stats.KPM.Max = minKeys
+			}
+		}
+	}
 
 	minutes := float64(nowUnix-startTime) / 60.0
 	if minutes < 1 {
 		minutes = 1
 	}
 	stats.KPM.Avg = float64(stats.Total) / minutes
-
-	err := t.db.QueryRow(`
-		SELECT COALESCE(MAX(minute_total), 0), COUNT(*) FROM (
-			SELECT SUM(count) as minute_total
-			FROM all_keystrokes
-			WHERE minute >= ?
-			GROUP BY minute
-			HAVING SUM(count) > 0
-		)
-	`, startTime).Scan(&stats.KPM.Max, &stats.KPM.ActiveMinutes)
-	if err != nil {
-		stats.KPM.Max = 0
-		stats.KPM.ActiveMinutes = 0
-	}
 	if stats.KPM.ActiveMinutes > 0 {
 		stats.KPM.ActiveAvg = float64(stats.Total) / float64(stats.KPM.ActiveMinutes)
 	}
 
-	rowsMouse, err := t.db.Query(`
-		SELECT metric_name, SUM(value)
-		FROM all_mouse_metrics
-		WHERE minute >= ?
-		GROUP BY metric_name
-	`, startTime)
-	if err == nil {
-		for rowsMouse.Next() {
-			var name string
-			var val float64
-			if err := rowsMouse.Scan(&name, &val); err == nil {
-				switch name {
-				case "clicks_left":
-					stats.Mouse.ClicksLeft = int(val)
-				case "clicks_right":
-					stats.Mouse.ClicksRight = int(val)
-				case "scroll":
-					stats.Mouse.Scroll = int(val)
-				case "distance":
-					stats.Mouse.Distance = val
-				}
-			}
+	stats.Mouse.ClicksLeft = int(sumLeft)
+	stats.Mouse.ClicksRight = int(sumRight)
+	stats.Mouse.Scroll = int(sumScroll)
+	stats.Mouse.Distance = sumDist
+	return stats
+}
+
+func (t *Tracker) emptyStats(timeRange, effectiveMachine string) Stats {
+	return Stats{
+		LocalMachine:         t.hostname,
+		Machines:             t.currentMachines(),
+		SelectedMachine:      effectiveMachine,
+		HistoryBucketSeconds: statsBucketSecondsForRange(timeRange),
+		TopKeys:              make([]KeyCount, 0),
+		TopCharKeys:          make([]KeyCount, 0),
+		TopSpecialKeys:       make([]KeyCount, 0),
+		History:              make([]TimePoint, 0),
+		Calendar:             make([]TimePoint, 0),
+		Mouse: MouseStats{
+			History:       make([]TimePoint, 0),
+			ClicksHistory: make([]TimePoint, 0),
+		},
+		BusiestHour: -1,
+		BusiestDay:  -1,
+	}
+}
+
+// GetStats returns dashboard statistics across all machines for the given range.
+func (t *Tracker) GetStats(timeRange string) Stats {
+	return t.GetStatsContext(context.Background(), timeRange, "all", true)
+}
+
+// GetStatsForMachine returns dashboard statistics filtered by machine (or "all").
+func (t *Tracker) GetStatsForMachine(timeRange, machine string) Stats {
+	return t.GetStatsContext(context.Background(), timeRange, machine, true)
+}
+
+// GetStatsContext returns dashboard statistics filtered by machine (or "all"),
+// honoring ctx cancellation and optionally omitting the 365-day calendar series.
+func (t *Tracker) GetStatsContext(ctx context.Context, timeRange, machine string, includeCalendar bool) Stats {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	timeRange = normalizeRange(timeRange, "1h")
+	effectiveMachine := t.normalizeMachine(machine)
+
+	if err := t.flushIfPendingContext(ctx); err != nil {
+		return t.emptyStats(timeRange, effectiveMachine)
+	}
+
+	cacheKey := timeRange + "|" + effectiveMachine
+	ttl := statsTTLForRange(timeRange)
+	stats, err := t.statsCache.getOrComputeContext(ctx, cacheKey, ttl, func(workCtx context.Context) (Stats, error) {
+		return t.computeStatsContext(workCtx, timeRange, effectiveMachine)
+	})
+	if err != nil {
+		return t.emptyStats(timeRange, effectiveMachine)
+	}
+
+	if includeCalendar {
+		cal, err := t.calendarCache.getOrComputeContext(ctx, "calendar|"+effectiveMachine, time.Minute, func(workCtx context.Context) ([]TimePoint, error) {
+			return t.computeCalendarContext(workCtx, effectiveMachine)
+		})
+		if err != nil {
+			return t.emptyStats(timeRange, effectiveMachine)
 		}
-		rowsMouse.Close()
+		stats.Calendar = cal
+	} else {
+		stats.Calendar = make([]TimePoint, 0)
 	}
 
 	return stats
 }
 
-// GetStats returns dashboard statistics across all machines for the given range.
-func (t *Tracker) GetStats(timeRange string) Stats {
-	return t.GetStatsForMachine(timeRange, "all")
-}
-
-// GetStatsForMachine returns dashboard statistics filtered by machine (or "all").
-// Results are cached briefly so frequent polling and concurrent requests collapse onto one computation.
-func (t *Tracker) GetStatsForMachine(timeRange, machine string) Stats {
+func (t *Tracker) computeStatsContext(ctx context.Context, timeRange, machine string) (Stats, error) {
 	timeRange = normalizeRange(timeRange, "1h")
-	effectiveMachine := t.normalizeMachine(machine)
-	cacheKey := timeRange + "|" + effectiveMachine
-	return t.statsCache.getOrCompute(cacheKey, 2*time.Second, func() Stats {
-		return t.computeStats(timeRange, effectiveMachine)
-	})
-}
+	if err := t.flushIfPendingContext(ctx); err != nil {
+		return Stats{}, err
+	}
 
-func (t *Tracker) computeStats(timeRange, machine string) Stats {
-	timeRange = normalizeRange(timeRange, "1h")
-	t.Flush()
-
-	t.dbMu.Lock()
+	if err := t.dbMu.LockContext(ctx); err != nil {
+		return Stats{}, err
+	}
 	defer t.dbMu.Unlock()
+	if t.closed {
+		return Stats{}, errTrackerClosed
+	}
 
-	effectiveMachine, tables := t.resolveTablesLocked(machine)
+	effectiveMachine, specs := t.resolveSchemasLocked(machine)
+	rollups, err := t.ensureRollupsLocked(ctx, specs)
+	if err != nil {
+		return Stats{}, err
+	}
 
 	now := time.Now()
 	nowUnix := now.Unix()
 
-	// Determine range config
 	var startTime int64
 	var groupBySeconds int64
 	var points int
@@ -1036,17 +2125,17 @@ func (t *Tracker) computeStats(timeRange, machine string) Stats {
 	switch timeRange {
 	case "24h":
 		startTime = now.Add(-24 * time.Hour).Unix()
-		groupBySeconds = 60 // 1 minute
+		groupBySeconds = 60
 		points = 24 * 60
 		historyBucketSeconds = 60
 	case "7d":
 		startTime = now.Add(-7 * 24 * time.Hour).Unix()
-		groupBySeconds = 3600 // 1 hour
+		groupBySeconds = 3600
 		points = 7 * 24
 		historyBucketSeconds = 3600
 	case "30d":
 		startTime = now.Add(-30 * 24 * time.Hour).Unix()
-		groupBySeconds = 3600 // 1 hour
+		groupBySeconds = 3600
 		points = 30 * 24
 		historyBucketSeconds = 3600
 	case "1y":
@@ -1054,7 +2143,7 @@ func (t *Tracker) computeStats(timeRange, machine string) Stats {
 		historyBucketSeconds = 86400
 	default: // "1h"
 		startTime = now.Add(-60 * time.Minute).Unix()
-		groupBySeconds = 60 // 1 minute
+		groupBySeconds = 60
 		points = 60
 		historyBucketSeconds = 60
 	}
@@ -1078,96 +2167,107 @@ func (t *Tracker) computeStats(timeRange, machine string) Stats {
 		BusiestDay:  -1,
 	}
 
-	// 1 & 2 & 7. Keystroke Total, TopKeys / TopCharKeys / TopSpecialKeys, and TypingStats in one scan
-	rows, err := t.db.Query(
-		"SELECT key_char, SUM(count) as total FROM "+tables.keystrokes+
-			" WHERE minute >= ? GROUP BY key_char ORDER BY total DESC, key_char ASC",
-		startTime,
-	)
-	if err == nil {
-		for rows.Next() {
-			var kc KeyCount
-			if err := rows.Scan(&kc.Key, &kc.Count); err == nil && kc.Count > 0 {
-				stats.Total += kc.Count
-				if len(stats.TopKeys) < 10 {
-					stats.TopKeys = append(stats.TopKeys, kc)
+	// 1. Keystroke Total, TopKeys / TopCharKeys / TopSpecialKeys, and TypingStats
+	// via hourly rollup + at most one partial boundary hour (< 60 minutes) from SQLite.
+	boundaryHour := ceilHour(startTime)
+	totalsByID := make([]int, len(t.keyNames))
+
+	for _, r := range rollups {
+		if startTime < boundaryHour {
+			kStart := lowerBoundKeyMinutes(r.minutes, startTime)
+			if kStart < len(r.minutes) && r.minutes[kStart].minute < boundaryHour {
+				rows, err := t.db.QueryContext(
+					ctx,
+					"SELECT key_char, SUM(count) FROM "+r.schema+".keystrokes WHERE minute >= ? AND minute < ? GROUP BY key_char",
+					startTime, boundaryHour,
+				)
+				if err != nil {
+					return Stats{}, err
 				}
-				if isCharKey(kc.Key) {
-					if len(stats.TopCharKeys) < 10 {
-						stats.TopCharKeys = append(stats.TopCharKeys, kc)
+				for rows.Next() {
+					var key string
+					var cnt int
+					if err := rows.Scan(&key, &cnt); err != nil {
+						rows.Close()
+						return Stats{}, err
 					}
-				} else if isSpecialKey(kc.Key) {
-					if len(stats.TopSpecialKeys) < 10 {
-						stats.TopSpecialKeys = append(stats.TopSpecialKeys, kc)
+					if cnt != 0 {
+						id := t.internKeyLocked(key)
+						if int(id) >= len(totalsByID) {
+							totalsByID = append(totalsByID, make([]int, int(id)+1-len(totalsByID))...)
+						}
+						totalsByID[id] += cnt
 					}
 				}
-				if kc.Key == "[BACKSPACE]" {
-					stats.Typing.Backspaces += kc.Count
+				if err := rows.Err(); err != nil {
+					rows.Close()
+					return Stats{}, err
 				}
-				if isPrintableKey(kc.Key) {
-					stats.Typing.PrintableChars += kc.Count
-				}
+				rows.Close()
 			}
 		}
-		rows.Close()
+
+		for hIdx := lowerBoundHours(r.hours, boundaryHour); hIdx < len(r.hours); hIdx++ {
+			for _, kc := range r.hours[hIdx].counts {
+				totalsByID[kc.keyID] += kc.count
+			}
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return Stats{}, err
+	}
+
+	nonZeroKeys := make([]KeyCount, 0, len(totalsByID))
+	for id, cnt := range totalsByID {
+		if cnt <= 0 {
+			continue
+		}
+		stats.Total += cnt
+		flags := t.keyFlags[id]
+		if flags&keyFlagBackspace != 0 {
+			stats.Typing.Backspaces += cnt
+		}
+		if flags&keyFlagPrintable != 0 {
+			stats.Typing.PrintableChars += cnt
+		}
+		nonZeroKeys = append(nonZeroKeys, KeyCount{
+			Key:   t.keyNames[id],
+			Count: cnt,
+		})
+	}
+
+	slices.SortFunc(nonZeroKeys, func(a, b KeyCount) int {
+		if a.Count != b.Count {
+			return cmp.Compare(b.Count, a.Count)
+		}
+		return cmp.Compare(a.Key, b.Key)
+	})
+
+	for _, kc := range nonZeroKeys {
+		if len(stats.TopKeys) < 10 {
+			stats.TopKeys = append(stats.TopKeys, kc)
+		}
+		flags := t.keyFlags[t.keyIDs[kc.Key]]
+		if flags&keyFlagChar != 0 {
+			if len(stats.TopCharKeys) < 10 {
+				stats.TopCharKeys = append(stats.TopCharKeys, kc)
+			}
+		} else if flags&keyFlagSpecial != 0 {
+			if len(stats.TopSpecialKeys) < 10 {
+				stats.TopSpecialKeys = append(stats.TopSpecialKeys, kc)
+			}
+		}
 	}
 
 	if stats.Typing.Backspaces > 0 {
 		stats.Typing.CharsPerBackspace = float64(stats.Typing.PrintableChars) / float64(stats.Typing.Backspaces)
-	} else {
-		stats.Typing.CharsPerBackspace = 0
 	}
 
-	// 3. History & Mouse Time-Series (aligned to identical bucket timestamps)
-	historyMap := make(map[int64]int)
-	mouseDistMap := make(map[int64]int)
-	mouseClicksMap := make(map[int64]int)
+	// 2. Prepare continuous bucket timestamps for History, Mouse.History, and Mouse.ClicksHistory.
 	var bucketTimes []int64
-
-	if timeRange == "1y" {
-		// Group and fill gaps by local calendar midnight (matching computeCalendarLocked).
-		rowsHist, err := t.db.Query(
-			"SELECT strftime('%Y-%m-%d', minute, 'unixepoch', 'localtime') as day, SUM(count) FROM "+tables.keystrokes+
-				" WHERE minute >= ? GROUP BY day ORDER BY day ASC",
-			startTime,
-		)
-		if err == nil {
-			for rowsHist.Next() {
-				var dayStr string
-				var cnt int
-				if err := rowsHist.Scan(&dayStr, &cnt); err == nil {
-					if tLocal, err := time.ParseInLocation("2006-01-02", dayStr, time.Local); err == nil {
-						historyMap[tLocal.Unix()] = cnt
-					}
-				}
-			}
-			rowsHist.Close()
-		}
-
-		rowsMouseHist, err := t.db.Query(
-			"SELECT strftime('%Y-%m-%d', minute, 'unixepoch', 'localtime') as day, "+
-				"COALESCE(SUM(CASE WHEN metric_name = 'distance' THEN value ELSE 0 END), 0), "+
-				"COALESCE(SUM(CASE WHEN metric_name IN ('clicks_left', 'clicks_right') THEN value ELSE 0 END), 0) "+
-				"FROM "+tables.mouseMetrics+
-				" WHERE minute >= ? AND metric_name IN ('distance', 'clicks_left', 'clicks_right') "+
-				"GROUP BY day ORDER BY day ASC",
-			startTime,
-		)
-		if err == nil {
-			for rowsMouseHist.Next() {
-				var dayStr string
-				var distVal, clicksVal float64
-				if err := rowsMouseHist.Scan(&dayStr, &distVal, &clicksVal); err == nil {
-					if tLocal, err := time.ParseInLocation("2006-01-02", dayStr, time.Local); err == nil {
-						ts := tLocal.Unix()
-						mouseDistMap[ts] = int(math.Round(distVal))
-						mouseClicksMap[ts] = int(math.Round(clicksVal))
-					}
-				}
-			}
-			rowsMouseHist.Close()
-		}
-
+	isOneYear := timeRange == "1y"
+	if isOneYear {
 		todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
 		startLocal := time.Unix(startTime, 0).In(time.Local)
 		firstMidnight := time.Date(startLocal.Year(), startLocal.Month(), startLocal.Day(), 0, 0, 0, 0, time.Local)
@@ -1176,64 +2276,6 @@ func (t *Tracker) computeStats(timeRange, machine string) Stats {
 			bucketTimes = append(bucketTimes, d.Unix())
 		}
 	} else {
-		var rowsHist *sql.Rows
-		if groupBySeconds == 60 {
-			rowsHist, err = t.db.Query(
-				"SELECT minute, SUM(count) FROM "+tables.keystrokes+" WHERE minute >= ? GROUP BY minute ORDER BY minute ASC",
-				startTime,
-			)
-		} else {
-			rowsHist, err = t.db.Query(
-				"SELECT CAST(minute / ? AS INTEGER) * ? as bucket, SUM(count) FROM "+tables.keystrokes+
-					" WHERE minute >= ? GROUP BY bucket ORDER BY bucket ASC",
-				groupBySeconds, groupBySeconds, startTime,
-			)
-		}
-		if err == nil {
-			for rowsHist.Next() {
-				var ts int64
-				var cnt int
-				if err := rowsHist.Scan(&ts, &cnt); err == nil {
-					historyMap[ts] = cnt
-				}
-			}
-			rowsHist.Close()
-		}
-
-		var rowsMouseHist *sql.Rows
-		if groupBySeconds == 60 {
-			rowsMouseHist, err = t.db.Query(
-				"SELECT minute, "+
-					"COALESCE(SUM(CASE WHEN metric_name = 'distance' THEN value ELSE 0 END), 0), "+
-					"COALESCE(SUM(CASE WHEN metric_name IN ('clicks_left', 'clicks_right') THEN value ELSE 0 END), 0) "+
-					"FROM "+tables.mouseMetrics+
-					" WHERE minute >= ? AND metric_name IN ('distance', 'clicks_left', 'clicks_right') "+
-					"GROUP BY minute ORDER BY minute ASC",
-				startTime,
-			)
-		} else {
-			rowsMouseHist, err = t.db.Query(
-				"SELECT CAST(minute / ? AS INTEGER) * ? as bucket, "+
-					"COALESCE(SUM(CASE WHEN metric_name = 'distance' THEN value ELSE 0 END), 0), "+
-					"COALESCE(SUM(CASE WHEN metric_name IN ('clicks_left', 'clicks_right') THEN value ELSE 0 END), 0) "+
-					"FROM "+tables.mouseMetrics+
-					" WHERE minute >= ? AND metric_name IN ('distance', 'clicks_left', 'clicks_right') "+
-					"GROUP BY bucket ORDER BY bucket ASC",
-				groupBySeconds, groupBySeconds, startTime,
-			)
-		}
-		if err == nil {
-			for rowsMouseHist.Next() {
-				var ts int64
-				var distVal, clicksVal float64
-				if err := rowsMouseHist.Scan(&ts, &distVal, &clicksVal); err == nil {
-					mouseDistMap[ts] = int(math.Round(distVal))
-					mouseClicksMap[ts] = int(math.Round(clicksVal))
-				}
-			}
-			rowsMouseHist.Close()
-		}
-
 		bucketTimes = make([]int64, 0, points)
 		nowBucket := (nowUnix / groupBySeconds) * groupBySeconds
 		for i := 0; i < points; i++ {
@@ -1246,160 +2288,271 @@ func (t *Tracker) computeStats(timeRange, machine string) Stats {
 		slices.Reverse(bucketTimes)
 	}
 
-	stats.History = make([]TimePoint, len(bucketTimes))
-	stats.Mouse.History = make([]TimePoint, len(bucketTimes))
-	stats.Mouse.ClicksHistory = make([]TimePoint, len(bucketTimes))
-	for i, ts := range bucketTimes {
-		stats.History[i] = TimePoint{Time: ts, Count: historyMap[ts]}
-		stats.Mouse.History[i] = TimePoint{Time: ts, Count: mouseDistMap[ts]}
-		stats.Mouse.ClicksHistory[i] = TimePoint{Time: ts, Count: mouseClicksMap[ts]}
+	numBuckets := len(bucketTimes)
+	histCounts := make([]int, numBuckets)
+	mouseDistBuckets := make([]float64, numBuckets)
+	mouseClickBuckets := make([]float64, numBuckets)
+
+	var firstFixedBucket, lastFixedBucket int64
+	if !isOneYear && numBuckets > 0 {
+		firstFixedBucket = bucketTimes[0]
+		lastFixedBucket = bucketTimes[numBuckets-1]
 	}
 
-	// 4. Calendar (Fixed to 365 days). Cached for a minute per machine; t.dbMu is already held.
-	stats.Calendar = t.calendarCache.getOrCompute("calendar|"+effectiveMachine, time.Minute, func() []TimePoint {
-		return t.computeCalendarLocked(now, tables.keystrokes)
-	})
-
-	// 5. Mouse Stats
-	rowsMouse, err := t.db.Query(
-		"SELECT metric_name, SUM(value) FROM "+tables.mouseMetrics+" WHERE minute >= ? GROUP BY metric_name",
-		startTime,
+	// 3. Unified k-way stream merge across all target schemas and tables for:
+	// - Keystroke History + KPM (Max, ActiveMinutes, ActiveAvg)
+	// - Mouse Totals + Mouse.History + Mouse.ClicksHistory
+	// - ActiveMinutes + BusiestHour + BusiestDay (deduplicated across keys/mouse/calls & peers)
+	// - CallMinutes + AvgCallMinutesPerDay (deduplicated across peers)
+	cursors := newSchemaCursors(rollups, startTime, true)
+	var (
+		dayCur           localDayCursor
+		cachedMidUnix    int64 = math.MinInt64
+		cachedMidIdx     int   = -1
+		sumClicksLeft    float64
+		sumClicksRight   float64
+		sumScroll        float64
+		sumDist          float64
+		hourCounts       [24]int
+		dayCounts        [7]int
+		totalActiveMins  int
+		totalCallMinutes int
+		iter             int
 	)
-	if err == nil {
-		for rowsMouse.Next() {
-			var name string
-			var val float64
-			if err := rowsMouse.Scan(&name, &val); err == nil {
-				switch name {
-				case "clicks_left":
-					stats.Mouse.ClicksLeft = int(math.Round(val))
-				case "clicks_right":
-					stats.Mouse.ClicksRight = int(math.Round(val))
-				case "scroll":
-					stats.Mouse.Scroll = int(math.Round(val))
-				case "distance":
-					stats.Mouse.Distance = val
-				}
+
+	for len(cursors) > 0 {
+		iter++
+		if (iter&4095) == 0 && ctx.Err() != nil {
+			return Stats{}, ctx.Err()
+		}
+
+		nextMin := cursors[0].nextMin
+		for i := 1; i < len(cursors); i++ {
+			if cursors[i].nextMin < nextMin {
+				nextMin = cursors[i].nextMin
 			}
 		}
-		rowsMouse.Close()
+		if nextMin == math.MaxInt64 {
+			break
+		}
+
+		var (
+			minKeys        int
+			keyActive      bool
+			minDist        float64
+			minClicks      float64
+			mouseActive    bool
+			callActive     bool
+			hadMouseBucket bool
+		)
+
+		for i := range cursors {
+			c := &cursors[i]
+			if c.nextMin != nextMin {
+				continue
+			}
+			if c.kIdx < len(c.r.minutes) && c.r.minutes[c.kIdx].minute == nextMin {
+				ke := c.r.minutes[c.kIdx]
+				minKeys += ke.keys
+				if ke.active {
+					keyActive = true
+				}
+				c.kIdx++
+			}
+			if c.mIdx < len(c.r.mouse) && c.r.mouse[c.mIdx].minute == nextMin {
+				me := c.r.mouse[c.mIdx]
+				minDist += me.dist
+				minClicks += me.clicksLeft + me.clicksRight
+				sumDist += me.dist
+				sumClicksLeft += me.clicksLeft
+				sumClicksRight += me.clicksRight
+				sumScroll += me.scroll
+				if me.active {
+					mouseActive = true
+				}
+				hadMouseBucket = true
+				c.mIdx++
+			}
+			if c.cIdx < len(c.r.calls) && c.r.calls[c.cIdx].minute == nextMin {
+				ce := c.r.calls[c.cIdx]
+				if ce.inCall {
+					callActive = true
+				}
+				c.cIdx++
+			}
+			c.updateNext(true)
+		}
+
+		isActive := keyActive || mouseActive || callActive
+		var midUnix int64
+		var hour, dow int
+		if isOneYear || isActive {
+			if dayCur.valid && nextMin >= dayCur.dayStart && nextMin < dayCur.dayEnd && dayCur.uniform24h {
+				midUnix = dayCur.dayStart
+				hour = int((nextMin - dayCur.dayStart) / 3600)
+				dow = dayCur.dow
+			} else {
+				midUnix, hour, dow = dayCur.resolve(nextMin)
+			}
+		}
+
+		if minKeys > 0 {
+			stats.KPM.ActiveMinutes++
+			if minKeys > stats.KPM.Max {
+				stats.KPM.Max = minKeys
+			}
+		}
+
+		if (minKeys != 0 || hadMouseBucket) && numBuckets > 0 {
+			var bIdx int
+			if isOneYear {
+				if midUnix == cachedMidUnix {
+					bIdx = cachedMidIdx
+				} else if cachedMidIdx >= 0 && cachedMidIdx+1 < numBuckets && bucketTimes[cachedMidIdx+1] == midUnix {
+					cachedMidUnix = midUnix
+					cachedMidIdx++
+					bIdx = cachedMidIdx
+				} else {
+					idx, found := slices.BinarySearch(bucketTimes, midUnix)
+					cachedMidUnix = midUnix
+					if found {
+						cachedMidIdx = idx
+					} else {
+						cachedMidIdx = -1
+					}
+					bIdx = cachedMidIdx
+				}
+			} else {
+				b := (nextMin / groupBySeconds) * groupBySeconds
+				if b < firstFixedBucket || b > lastFixedBucket {
+					bIdx = -1
+				} else {
+					bIdx = int((b - firstFixedBucket) / groupBySeconds)
+				}
+			}
+			if bIdx >= 0 {
+				histCounts[bIdx] += minKeys
+				mouseDistBuckets[bIdx] += minDist
+				mouseClickBuckets[bIdx] += minClicks
+			}
+		}
+
+		if callActive {
+			totalCallMinutes++
+		}
+
+		if isActive {
+			hourCounts[hour]++
+			dayCounts[dow]++
+			totalActiveMins++
+		}
 	}
 
-	// 6. KPM Stats
+	stats.History = make([]TimePoint, numBuckets)
+	stats.Mouse.History = make([]TimePoint, numBuckets)
+	stats.Mouse.ClicksHistory = make([]TimePoint, numBuckets)
+	for i, ts := range bucketTimes {
+		stats.History[i] = TimePoint{Time: ts, Count: histCounts[i]}
+		stats.Mouse.History[i] = TimePoint{Time: ts, Count: int(math.Round(mouseDistBuckets[i]))}
+		stats.Mouse.ClicksHistory[i] = TimePoint{Time: ts, Count: int(math.Round(mouseClickBuckets[i]))}
+	}
+
+	stats.Mouse.ClicksLeft = int(math.Round(sumClicksLeft))
+	stats.Mouse.ClicksRight = int(math.Round(sumClicksRight))
+	stats.Mouse.Scroll = int(math.Round(sumScroll))
+	stats.Mouse.Distance = sumDist
+
 	minutes := float64(nowUnix-startTime) / 60.0
 	if minutes < 1 {
 		minutes = 1
 	}
 	stats.KPM.Avg = float64(stats.Total) / minutes
-
-	err = t.db.QueryRow(
-		"SELECT COALESCE(MAX(minute_total), 0), COUNT(*) FROM ("+
-			"SELECT SUM(count) as minute_total FROM "+tables.keystrokes+
-			" WHERE minute >= ? GROUP BY minute HAVING SUM(count) > 0"+
-			")",
-		startTime,
-	).Scan(&stats.KPM.Max, &stats.KPM.ActiveMinutes)
-	if err != nil {
-		stats.KPM.Max = 0
-		stats.KPM.ActiveMinutes = 0
-	}
 	if stats.KPM.ActiveMinutes > 0 {
 		stats.KPM.ActiveAvg = float64(stats.Total) / float64(stats.KPM.ActiveMinutes)
 	}
 
-	// 8. Activity Insights: single active-minute scan for ActiveMinutes, BusiestHour, and BusiestDay.
-	rowsActive, err := t.db.Query(
-		"SELECT "+
-			"CAST(strftime('%H', minute, 'unixepoch', 'localtime') AS INTEGER) AS hour, "+
-			"CAST(strftime('%w', minute, 'unixepoch', 'localtime') AS INTEGER) AS dow, "+
-			"COUNT(*) AS active_minutes "+
-			"FROM ("+
-			"SELECT minute FROM "+tables.keystrokes+" WHERE minute >= ? AND count > 0 "+
-			"UNION "+
-			"SELECT minute FROM "+tables.mouseMetrics+" WHERE minute >= ? AND value > 0 "+
-			"UNION "+
-			"SELECT minute FROM "+tables.videoCalls+" WHERE minute >= ? AND in_call = 1"+
-			") GROUP BY hour, dow",
-		startTime, startTime, startTime,
-	)
-	if err == nil {
-		var hourCounts [24]int
-		var dayCounts [7]int
-		totalActive := 0
-		hasActive := false
-		for rowsActive.Next() {
-			var hour, dow, cnt int
-			if err := rowsActive.Scan(&hour, &dow, &cnt); err == nil {
-				if hour >= 0 && hour < 24 && dow >= 0 && dow < 7 && cnt > 0 {
-					hourCounts[hour] += cnt
-					dayCounts[dow] += cnt
-					totalActive += cnt
-					hasActive = true
-				}
+	stats.ActiveMinutes = totalActiveMins
+	if totalActiveMins > 0 {
+		bestHour, bestHourCnt := 0, -1
+		for h, cnt := range hourCounts {
+			if cnt > bestHourCnt {
+				bestHour, bestHourCnt = h, cnt
 			}
 		}
-		rowsActive.Close()
-		stats.ActiveMinutes = totalActive
-		if hasActive {
-			bestHour, bestHourCnt := 0, -1
-			for h, cnt := range hourCounts {
-				if cnt > bestHourCnt {
-					bestHour, bestHourCnt = h, cnt
-				}
+		bestDay, bestDayCnt := 0, -1
+		for d, cnt := range dayCounts {
+			if cnt > bestDayCnt {
+				bestDay, bestDayCnt = d, cnt
 			}
-			bestDay, bestDayCnt := 0, -1
-			for d, cnt := range dayCounts {
-				if cnt > bestDayCnt {
-					bestDay, bestDayCnt = d, cnt
-				}
-			}
-			stats.BusiestHour = bestHour
-			stats.BusiestDay = bestDay
 		}
+		stats.BusiestHour = bestHour
+		stats.BusiestDay = bestDay
 	}
 
-	// 9. Call minutes and average call minutes per day
-	var totalCallMinutes int
-	err = t.db.QueryRow(
-		"SELECT COALESCE(SUM(CASE WHEN in_call = 1 THEN 1 ELSE 0 END), 0) FROM "+tables.videoCalls+" WHERE minute >= ?",
-		startTime,
-	).Scan(&totalCallMinutes)
-	if err == nil {
-		stats.CallMinutes = totalCallMinutes
-		days := float64(nowUnix-startTime) / 86400.0
-		if days < 1 {
-			days = 1
-		}
-		stats.AvgCallMinutesPerDay = float64(totalCallMinutes) / days
+	stats.CallMinutes = totalCallMinutes
+	days := float64(nowUnix-startTime) / 86400.0
+	if days < 1 {
+		days = 1
 	}
+	stats.AvgCallMinutesPerDay = float64(totalCallMinutes) / days
 
-	return stats
+	return stats, nil
 }
 
-// computeCalendarLocked returns daily keystroke totals for the last 365 days.
-// Callers must hold t.dbMu (it queries t.db directly).
-func (t *Tracker) computeCalendarLocked(now time.Time, keystrokesTable string) []TimePoint {
-	calendar := make([]TimePoint, 0)
-	calendarStart := now.AddDate(0, 0, -365).Unix()
-	rows, err := t.db.Query(
-		"SELECT strftime('%Y-%m-%d', minute, 'unixepoch', 'localtime') as day, SUM(count) FROM "+keystrokesTable+
-			" WHERE minute >= ? GROUP BY day ORDER BY day ASC",
-		calendarStart,
-	)
-	if err != nil {
-		return calendar
+func (t *Tracker) computeCalendarContext(ctx context.Context, machine string) ([]TimePoint, error) {
+	if err := t.flushIfPendingContext(ctx); err != nil {
+		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var dayStr string
-		var cnt int
-		if err := rows.Scan(&dayStr, &cnt); err == nil {
-			if tLocal, err := time.ParseInLocation("2006-01-02", dayStr, time.Local); err == nil {
-				calendar = append(calendar, TimePoint{Time: tLocal.Unix(), Count: cnt})
+	if err := t.dbMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer t.dbMu.Unlock()
+	if t.closed {
+		return nil, errTrackerClosed
+	}
+
+	_, specs := t.resolveSchemasLocked(machine)
+	rollups, err := t.ensureRollupsLocked(ctx, specs)
+	if err != nil {
+		return nil, err
+	}
+
+	calendarStart := time.Now().AddDate(0, 0, -365).Unix()
+	startLocal := time.Unix(calendarStart, 0).In(time.Local)
+	nextDayMid := time.Date(startLocal.Year(), startLocal.Month(), startLocal.Day()+1, 0, 0, 0, 0, time.Local).Unix()
+
+	byDay := make(map[int64]int, 368)
+	var dayCur localDayCursor
+
+	for _, r := range rollups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		// Partial first day [calendarStart, nextDayMid)
+		for kIdx := lowerBoundKeyMinutes(r.minutes, calendarStart); kIdx < len(r.minutes); kIdx++ {
+			ke := r.minutes[kIdx]
+			if ke.minute >= nextDayMid {
+				break
 			}
+			midUnix, _, _ := dayCur.resolve(ke.minute)
+			byDay[midUnix] += ke.keys
+		}
+		// Full remaining days >= nextDayMid from pre-aggregated daily rollup
+		for dIdx := lowerBoundDays(r.days, nextDayMid); dIdx < len(r.days); dIdx++ {
+			dp := r.days[dIdx]
+			byDay[dp.Time] += dp.Count
 		}
 	}
-	return calendar
+
+	calendar := make([]TimePoint, 0, len(byDay))
+	for ts, cnt := range byDay {
+		calendar = append(calendar, TimePoint{Time: ts, Count: cnt})
+	}
+	slices.SortFunc(calendar, func(a, b TimePoint) int {
+		return cmp.Compare(a.Time, b.Time)
+	})
+
+	return calendar, nil
 }
 
 type HeatmapPoint struct {
@@ -1412,84 +2565,106 @@ type HeatmapPoint struct {
 
 // GetHeatmap returns the last-366-days activity heatmap across all machines, sorted by Timestamp.
 func (t *Tracker) GetHeatmap() []HeatmapPoint {
-	return t.GetHeatmapForMachine("all")
+	return t.GetHeatmapContext(context.Background(), "all")
 }
 
 // GetHeatmapForMachine returns the last-366-days activity heatmap filtered by machine (or "all"), sorted by Timestamp.
 func (t *Tracker) GetHeatmapForMachine(machine string) []HeatmapPoint {
-	effectiveMachine := t.normalizeMachine(machine)
-	return t.heatmapCache.getOrCompute("keystrokes|"+effectiveMachine, 30*time.Second, func() []HeatmapPoint {
-		return t.computeHeatmap(effectiveMachine)
-	})
+	return t.GetHeatmapContext(context.Background(), machine)
 }
 
-func (t *Tracker) computeHeatmap(machine string) []HeatmapPoint {
-	t.Flush()
-
-	t.dbMu.Lock()
-	defer t.dbMu.Unlock()
-
-	_, tables := t.resolveTablesLocked(machine)
-	cutoff := time.Now().AddDate(-1, 0, -1).Unix()
-
-	type hmAccum struct {
-		keys    int
-		mousePx float64
+// GetHeatmapContext returns the last-366-days activity heatmap filtered by machine (or "all"),
+// honoring ctx cancellation and sorted by Timestamp.
+func (t *Tracker) GetHeatmapContext(ctx context.Context, machine string) []HeatmapPoint {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	data := make(map[int64]hmAccum)
-
-	// Keystroke counts per minute bucket
-	rows, err := t.db.Query("SELECT minute, SUM(count) FROM "+tables.keystrokes+" WHERE minute >= ? GROUP BY minute", cutoff)
-	if err != nil {
-		log.Printf("Failed to query heatmap keystrokes: %v", err)
+	effectiveMachine := t.normalizeMachine(machine)
+	if err := t.flushIfPendingContext(ctx); err != nil {
 		return []HeatmapPoint{}
 	}
-	for rows.Next() {
-		var ts int64
-		var cnt int
-		if err := rows.Scan(&ts, &cnt); err == nil && cnt > 0 {
-			acc := data[ts]
-			acc.keys += cnt
-			data[ts] = acc
-		}
+	res, err := t.heatmapCache.getOrComputeContext(ctx, "keystrokes|"+effectiveMachine, 30*time.Second, func(workCtx context.Context) ([]HeatmapPoint, error) {
+		return t.computeHeatmapContext(workCtx, effectiveMachine)
+	})
+	if err != nil || res == nil {
+		return []HeatmapPoint{}
 	}
-	rows.Close()
+	return res
+}
 
-	// Mouse distance per minute bucket
-	rowsMouse, err := t.db.Query(
-		"SELECT minute, SUM(value) FROM "+tables.mouseMetrics+" WHERE minute >= ? AND metric_name = 'distance' GROUP BY minute",
-		cutoff,
-	)
-	if err == nil {
-		for rowsMouse.Next() {
-			var ts int64
-			var val float64
-			if err := rowsMouse.Scan(&ts, &val); err == nil && val > 0 {
-				acc := data[ts]
-				acc.mousePx += val
-				data[ts] = acc
+func (t *Tracker) computeHeatmapContext(ctx context.Context, machine string) ([]HeatmapPoint, error) {
+	if err := t.flushIfPendingContext(ctx); err != nil {
+		return nil, err
+	}
+	if err := t.dbMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer t.dbMu.Unlock()
+	if t.closed {
+		return nil, errTrackerClosed
+	}
+
+	_, specs := t.resolveSchemasLocked(machine)
+	rollups, err := t.ensureRollupsLocked(ctx, specs)
+	if err != nil {
+		return nil, err
+	}
+
+	cutoff := time.Now().AddDate(-1, 0, -1).Unix()
+	cursors := newSchemaCursors(rollups, cutoff, false)
+	result := make([]HeatmapPoint, 0, 1024)
+	iter := 0
+
+	for len(cursors) > 0 {
+		iter++
+		if (iter&4095) == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		nextMin := cursors[0].nextMin
+		for i := 1; i < len(cursors); i++ {
+			if cursors[i].nextMin < nextMin {
+				nextMin = cursors[i].nextMin
 			}
 		}
-		rowsMouse.Close()
+		if nextMin == math.MaxInt64 {
+			break
+		}
+
+		keysSum := 0
+		distSum := 0.0
+		for i := range cursors {
+			c := &cursors[i]
+			if c.nextMin != nextMin {
+				continue
+			}
+			if c.kIdx < len(c.r.minutes) && c.r.minutes[c.kIdx].minute == nextMin {
+				keysSum += c.r.minutes[c.kIdx].keys
+				c.kIdx++
+			}
+			if c.mIdx < len(c.r.mouse) && c.r.mouse[c.mIdx].minute == nextMin {
+				distSum += c.r.mouse[c.mIdx].dist
+				c.mIdx++
+			}
+			c.updateNext(false)
+		}
+		if keysSum < 0 {
+			keysSum = 0
+		}
+		if distSum < 0 {
+			distSum = 0
+		}
+		val := float64(keysSum) + distSum/100.0
+		if val > 0 {
+			result = append(result, HeatmapPoint{
+				Timestamp: nextMin,
+				Value:     val,
+				Keys:      keysSum,
+				MousePx:   distSum,
+			})
+		}
 	}
 
-	result := make([]HeatmapPoint, 0, len(data))
-	for ts, acc := range data {
-		val := float64(acc.keys) + acc.mousePx/100.0
-		if val <= 0 {
-			continue
-		}
-		result = append(result, HeatmapPoint{
-			Timestamp: ts,
-			Value:     val,
-			Keys:      acc.keys,
-			MousePx:   acc.mousePx,
-		})
-	}
-	slices.SortFunc(result, func(a, b HeatmapPoint) int {
-		return cmp.Compare(a.Timestamp, b.Timestamp)
-	})
-	return result
+	return result, nil
 }
 
 // TrackVideoCall records the current video call state and updates Prometheus gauges.
@@ -1499,12 +2674,16 @@ func (t *Tracker) TrackVideoCall(inCall, cameraActive, micActive bool, app strin
 	videoCallMicrophoneActive.Set(float64(boolToInt(micActive)))
 
 	if !inCall {
-		return // Only persist to DB when in a call
+		return
 	}
 
 	t.dbMu.Lock()
 	defer t.dbMu.Unlock()
+	if t.closed {
+		return
+	}
 
+	syncedRollup := t.mainRollupIfSyncedLocked()
 	bucket := time.Now().Truncate(time.Minute).Unix()
 
 	_, err := t.db.Exec(`
@@ -1518,7 +2697,17 @@ func (t *Tracker) TrackVideoCall(inCall, cameraActive, micActive bool, app strin
 	`, bucket, boolToInt(inCall), boolToInt(cameraActive), boolToInt(micActive), app)
 	if err != nil {
 		log.Printf("Failed to track video call: %v", err)
+		if syncedRollup != nil {
+			syncedRollup.loaded = false
+		}
+		return
 	}
+
+	if syncedRollup != nil {
+		applyVideoCallToRollup(syncedRollup, bucket, inCall, cameraActive, micActive, app)
+		t.refreshMainRollupWatermarkLocked(syncedRollup)
+	}
+	t.invalidateLiveRangeCaches()
 }
 
 func boolToInt(b bool) int {
@@ -1546,29 +2735,60 @@ type AppCallStats struct {
 	Minutes int    `json:"minutes"`
 }
 
-// GetVideoCallStats returns video call statistics across all machines for the given time range.
-func (t *Tracker) GetVideoCallStats(timeRange string) VideoCallStats {
-	return t.GetVideoCallStatsForMachine(timeRange, "all")
+func emptyVideoCallStats(timeRange string) VideoCallStats {
+	return VideoCallStats{
+		AppBreakdown:  make([]AppCallStats, 0),
+		DailyMinutes:  make([]TimePoint, 0),
+		BucketMinutes: make([]TimePoint, 0),
+		BucketSeconds: vcBucketSecondsForRange(timeRange),
+		Heatmap:       make([]HeatmapPoint, 0),
+	}
 }
 
-// GetVideoCallStatsForMachine returns video call statistics filtered by machine (or "all"),
-// cached briefly to absorb frequent dashboard polling.
+// GetVideoCallStats returns video call statistics across all machines for the given time range.
+func (t *Tracker) GetVideoCallStats(timeRange string) VideoCallStats {
+	return t.GetVideoCallStatsContext(context.Background(), timeRange, "all")
+}
+
+// GetVideoCallStatsForMachine returns video call statistics filtered by machine (or "all").
 func (t *Tracker) GetVideoCallStatsForMachine(timeRange, machine string) VideoCallStats {
+	return t.GetVideoCallStatsContext(context.Background(), timeRange, machine)
+}
+
+// GetVideoCallStatsContext returns video call statistics filtered by machine (or "all"),
+// honoring ctx cancellation.
+func (t *Tracker) GetVideoCallStatsContext(ctx context.Context, timeRange, machine string) VideoCallStats {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	timeRange = normalizeRange(timeRange, "24h")
 	effectiveMachine := t.normalizeMachine(machine)
 	cacheKey := timeRange + "|" + effectiveMachine
-	return t.vcStatsCache.getOrCompute(cacheKey, 2*time.Second, func() VideoCallStats {
-		return t.computeVideoCallStats(timeRange, effectiveMachine)
+	ttl := statsTTLForRange(timeRange)
+	stats, err := t.vcStatsCache.getOrComputeContext(ctx, cacheKey, ttl, func(workCtx context.Context) (VideoCallStats, error) {
+		return t.computeVideoCallStatsContext(workCtx, timeRange, effectiveMachine)
 	})
+	if err != nil {
+		return emptyVideoCallStats(timeRange)
+	}
+	return stats
 }
 
-func (t *Tracker) computeVideoCallStats(timeRange, machine string) VideoCallStats {
+func (t *Tracker) computeVideoCallStatsContext(ctx context.Context, timeRange, machine string) (VideoCallStats, error) {
 	timeRange = normalizeRange(timeRange, "24h")
-
-	t.dbMu.Lock()
+	if err := t.dbMu.LockContext(ctx); err != nil {
+		return VideoCallStats{}, err
+	}
 	defer t.dbMu.Unlock()
+	if t.closed {
+		return VideoCallStats{}, errTrackerClosed
+	}
 
-	_, tables := t.resolveTablesLocked(machine)
+	_, specs := t.resolveSchemasLocked(machine)
+	rollups, err := t.ensureRollupsLocked(ctx, specs)
+	if err != nil {
+		return VideoCallStats{}, err
+	}
 
 	now := time.Now()
 	nowUnix := now.Unix()
@@ -1593,72 +2813,126 @@ func (t *Tracker) computeVideoCallStats(timeRange, machine string) VideoCallStat
 		bucketSeconds = 3600
 	}
 
-	stats := VideoCallStats{
-		AppBreakdown:  make([]AppCallStats, 0),
-		DailyMinutes:  make([]TimePoint, 0),
-		BucketMinutes: make([]TimePoint, 0),
-		BucketSeconds: bucketSeconds,
-		Heatmap:       make([]HeatmapPoint, 0),
+	stats := emptyVideoCallStats(timeRange)
+	stats.BucketSeconds = bucketSeconds
+
+	cIdxs := make([]int, len(rollups))
+	for i, r := range rollups {
+		cIdxs[i] = lowerBoundCallMinutes(r.calls, startTime)
 	}
 
-	// Combined query for total, camera, and microphone minutes (single table scan)
-	_ = t.db.QueryRow(
-		"SELECT "+
-			"COALESCE(SUM(CASE WHEN in_call = 1 THEN 1 ELSE 0 END), 0), "+
-			"COALESCE(SUM(CASE WHEN camera_active = 1 THEN 1 ELSE 0 END), 0), "+
-			"COALESCE(SUM(CASE WHEN microphone_active = 1 THEN 1 ELSE 0 END), 0) "+
-			"FROM "+tables.videoCalls+" WHERE minute >= ?",
-		startTime,
-	).Scan(&stats.TotalMinutes, &stats.CameraMinutes, &stats.MicrophoneMinutes)
-
-	// Estimate number of calls using window function (count gaps > 5 minutes as separate calls)
-	_ = t.db.QueryRow(
-		"SELECT COALESCE(COUNT(*), 0) FROM ("+
-			"SELECT minute, LAG(minute) OVER (ORDER BY minute) as prev_minute "+
-			"FROM "+tables.videoCalls+" WHERE minute >= ? AND in_call = 1"+
-			") WHERE prev_minute IS NULL OR minute - prev_minute > 300",
-		startTime,
-	).Scan(&stats.TotalCalls)
-
-	// Per-app breakdown
-	rows, err := t.db.Query(
-		"SELECT app, COUNT(*) as minutes FROM "+tables.videoCalls+
-			" WHERE minute >= ? AND in_call = 1 AND app != '' GROUP BY app ORDER BY minutes DESC, app ASC",
-		startTime,
-	)
-	if err == nil {
-		for rows.Next() {
-			var appStats AppCallStats
-			if err := rows.Scan(&appStats.App, &appStats.Minutes); err == nil {
-				stats.AppBreakdown = append(stats.AppBreakdown, appStats)
-			}
-		}
-		rows.Close()
-	}
-
-	// Daily minutes (for calendar view and 7d/30d/1y BucketMinutes)
+	appCounts := make(map[string]int)
 	dailyMap := make(map[int64]int)
-	rowsDaily, err := t.db.Query(
-		"SELECT strftime('%Y-%m-%d', minute, 'unixepoch', 'localtime') as day, COUNT(*) as minutes FROM "+tables.videoCalls+
-			" WHERE minute >= ? AND in_call = 1 GROUP BY day ORDER BY day ASC",
-		startTime,
+	step := int64(bucketSeconds)
+	var bucketMap map[int64]int
+	if bucketSeconds != 86400 {
+		bucketMap = make(map[int64]int)
+	}
+
+	var (
+		dayCur      localDayCursor
+		hasPrevCall bool
+		prevCallMin int64
+		needDaySort bool
+		iter        int
 	)
-	if err == nil {
-		for rowsDaily.Next() {
-			var dayStr string
-			var minutes int
-			if err := rowsDaily.Scan(&dayStr, &minutes); err == nil {
-				if tLocal, err := time.ParseInLocation("2006-01-02", dayStr, time.Local); err == nil {
-					ts := tLocal.Unix()
-					dailyMap[ts] = minutes
-					stats.DailyMinutes = append(stats.DailyMinutes, TimePoint{
-						Time:  ts,
-						Count: minutes,
-					})
-				}
+
+	// Single deduplicated forward pass over sorted video_calls across all target schemas.
+	for {
+		iter++
+		if (iter&4095) == 0 && ctx.Err() != nil {
+			return VideoCallStats{}, ctx.Err()
+		}
+
+		var nextMin int64 = math.MaxInt64
+		for i, r := range rollups {
+			if cIdxs[i] < len(r.calls) && r.calls[cIdxs[i]].minute < nextMin {
+				nextMin = r.calls[cIdxs[i]].minute
 			}
 		}
-		rowsDaily.Close()
+		if nextMin == math.MaxInt64 {
+			break
+		}
+
+		var (
+			inCall    bool
+			cam       bool
+			mic       bool
+			mergedApp string
+		)
+		for i, r := range rollups {
+			if cIdxs[i] < len(r.calls) && r.calls[cIdxs[i]].minute == nextMin {
+				ce := r.calls[cIdxs[i]]
+				inCall = inCall || ce.inCall
+				cam = cam || ce.cam
+				mic = mic || ce.mic
+				if ce.app != "" && (mergedApp == "" || ce.app > mergedApp) {
+					mergedApp = ce.app
+				}
+				cIdxs[i]++
+			}
+		}
+
+		if cam {
+			stats.CameraMinutes++
+		}
+		if mic {
+			stats.MicrophoneMinutes++
+		}
+		if !inCall {
+			continue
+		}
+
+		stats.TotalMinutes++
+		if !hasPrevCall || nextMin-prevCallMin > 300 {
+			stats.TotalCalls++
+		}
+		hasPrevCall = true
+		prevCallMin = nextMin
+
+		if mergedApp != "" {
+			appCounts[mergedApp]++
+		}
+
+		midUnix, _, _ := dayCur.resolve(nextMin)
+		dailyMap[midUnix]++
+		nDaily := len(stats.DailyMinutes)
+		if nDaily > 0 && stats.DailyMinutes[nDaily-1].Time == midUnix {
+			stats.DailyMinutes[nDaily-1].Count++
+		} else {
+			if nDaily > 0 && midUnix < stats.DailyMinutes[nDaily-1].Time {
+				needDaySort = true
+			}
+			stats.DailyMinutes = append(stats.DailyMinutes, TimePoint{Time: midUnix, Count: 1})
+		}
+
+		if bucketSeconds != 86400 {
+			b := (nextMin / step) * step
+			bucketMap[b]++
+		}
+	}
+
+	if needDaySort {
+		stats.DailyMinutes = stats.DailyMinutes[:0]
+		for ts, cnt := range dailyMap {
+			stats.DailyMinutes = append(stats.DailyMinutes, TimePoint{Time: ts, Count: cnt})
+		}
+		slices.SortFunc(stats.DailyMinutes, func(a, b TimePoint) int {
+			return cmp.Compare(a.Time, b.Time)
+		})
+	}
+
+	if len(appCounts) > 0 {
+		stats.AppBreakdown = make([]AppCallStats, 0, len(appCounts))
+		for app, mins := range appCounts {
+			stats.AppBreakdown = append(stats.AppBreakdown, AppCallStats{App: app, Minutes: mins})
+		}
+		slices.SortFunc(stats.AppBreakdown, func(a, b AppCallStats) int {
+			if a.Minutes != b.Minutes {
+				return cmp.Compare(b.Minutes, a.Minutes)
+			}
+			return cmp.Compare(a.App, b.App)
+		})
 	}
 
 	if bucketSeconds == 86400 {
@@ -1673,28 +2947,9 @@ func (t *Tracker) computeVideoCallStats(timeRange, machine string) VideoCallStat
 			})
 		}
 	} else {
-		step := int64(bucketSeconds)
-		bucketMap := make(map[int64]int)
-		rowsBuckets, err := t.db.Query(
-			"SELECT CAST(minute / ? AS INTEGER) * ? AS bucket, COUNT(*) FROM "+tables.videoCalls+
-				" WHERE minute >= ? AND in_call = 1 GROUP BY bucket ORDER BY bucket ASC",
-			step, step, startTime,
-		)
-		if err == nil {
-			for rowsBuckets.Next() {
-				var ts int64
-				var cnt int
-				if err := rowsBuckets.Scan(&ts, &cnt); err == nil {
-					bucketMap[ts] = cnt
-				}
-			}
-			rowsBuckets.Close()
-		}
-
 		nowBucket := (nowUnix / step) * step
 		var firstBucket int64
 		if step == 60 {
-			// minute rows are stored at 60s resolution, so the earliest minute >= startTime is ceil(startTime/60)*60.
 			firstBucket = ((startTime + 59) / 60) * 60
 		} else {
 			firstBucket = (startTime / step) * step
@@ -1710,56 +2965,94 @@ func (t *Tracker) computeVideoCallStats(timeRange, machine string) VideoCallStat
 		}
 	}
 
-	return stats
+	return stats, nil
 }
 
 // GetVideoCallHeatmap returns last-366-days call heatmap data across all machines, sorted by Timestamp.
 func (t *Tracker) GetVideoCallHeatmap() []HeatmapPoint {
-	return t.GetVideoCallHeatmapForMachine("all")
+	return t.GetVideoCallHeatmapContext(context.Background(), "all")
 }
 
 // GetVideoCallHeatmapForMachine returns last-366-days call heatmap data filtered by machine (or "all"), sorted by Timestamp.
 func (t *Tracker) GetVideoCallHeatmapForMachine(machine string) []HeatmapPoint {
-	effectiveMachine := t.normalizeMachine(machine)
-	return t.heatmapCache.getOrCompute("videocall|"+effectiveMachine, 30*time.Second, func() []HeatmapPoint {
-		return t.computeVideoCallHeatmap(effectiveMachine)
-	})
+	return t.GetVideoCallHeatmapContext(context.Background(), machine)
 }
 
-func (t *Tracker) computeVideoCallHeatmap(machine string) []HeatmapPoint {
-	t.dbMu.Lock()
-	defer t.dbMu.Unlock()
-
-	_, tables := t.resolveTablesLocked(machine)
-	cutoff := time.Now().AddDate(-1, 0, -1).Unix()
-	result := make([]HeatmapPoint, 0)
-
-	rows, err := t.db.Query(
-		"SELECT minute, in_call, COALESCE(app, '') FROM "+tables.videoCalls+
-			" WHERE minute >= ? AND in_call = 1 ORDER BY minute ASC",
-		cutoff,
-	)
-	if err != nil {
-		log.Printf("Failed to query video call heatmap: %v", err)
-		return result
+// GetVideoCallHeatmapContext returns last-366-days call heatmap data filtered by machine (or "all"),
+// honoring ctx cancellation and sorted by Timestamp.
+func (t *Tracker) GetVideoCallHeatmapContext(ctx context.Context, machine string) []HeatmapPoint {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	defer rows.Close()
+	effectiveMachine := t.normalizeMachine(machine)
+	res, err := t.heatmapCache.getOrComputeContext(ctx, "videocall|"+effectiveMachine, 30*time.Second, func(workCtx context.Context) ([]HeatmapPoint, error) {
+		return t.computeVideoCallHeatmapContext(workCtx, effectiveMachine)
+	})
+	if err != nil || res == nil {
+		return []HeatmapPoint{}
+	}
+	return res
+}
 
-	for rows.Next() {
-		var ts int64
-		var inCall int
-		var app string
-		if err := rows.Scan(&ts, &inCall, &app); err == nil {
+func (t *Tracker) computeVideoCallHeatmapContext(ctx context.Context, machine string) ([]HeatmapPoint, error) {
+	if err := t.dbMu.LockContext(ctx); err != nil {
+		return nil, err
+	}
+	defer t.dbMu.Unlock()
+	if t.closed {
+		return nil, errTrackerClosed
+	}
+
+	_, specs := t.resolveSchemasLocked(machine)
+	rollups, err := t.ensureRollupsLocked(ctx, specs)
+	if err != nil {
+		return nil, err
+	}
+
+	cutoff := time.Now().AddDate(-1, 0, -1).Unix()
+	cIdxs := make([]int, len(rollups))
+	for i, r := range rollups {
+		cIdxs[i] = lowerBoundCallMinutes(r.calls, cutoff)
+	}
+
+	result := make([]HeatmapPoint, 0, 256)
+	iter := 0
+
+	for {
+		iter++
+		if (iter&4095) == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var nextMin int64 = math.MaxInt64
+		for i, r := range rollups {
+			if cIdxs[i] < len(r.calls) && r.calls[cIdxs[i]].minute < nextMin {
+				nextMin = r.calls[cIdxs[i]].minute
+			}
+		}
+		if nextMin == math.MaxInt64 {
+			break
+		}
+
+		inCall := false
+		mergedApp := ""
+		for i, r := range rollups {
+			if cIdxs[i] < len(r.calls) && r.calls[cIdxs[i]].minute == nextMin {
+				ce := r.calls[cIdxs[i]]
+				inCall = inCall || ce.inCall
+				if ce.app != "" && (mergedApp == "" || ce.app > mergedApp) {
+					mergedApp = ce.app
+				}
+				cIdxs[i]++
+			}
+		}
+		if inCall {
 			result = append(result, HeatmapPoint{
-				Timestamp: ts,
-				Value:     float64(inCall),
-				App:       app,
+				Timestamp: nextMin,
+				Value:     1,
+				App:       mergedApp,
 			})
 		}
 	}
 
-	slices.SortFunc(result, func(a, b HeatmapPoint) int {
-		return cmp.Compare(a.Timestamp, b.Timestamp)
-	})
-	return result
+	return result, nil
 }

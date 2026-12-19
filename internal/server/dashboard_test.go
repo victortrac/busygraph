@@ -24,25 +24,53 @@ import (
 type stubDataSource struct {
 	heatmap            []tracker.HeatmapPoint
 	videoCallHeatmap   []tracker.HeatmapPoint
+	calendar           []tracker.TimePoint
+	blockCh            <-chan struct{}
 	lastStatsRange     string
 	lastStatsMachine   string
+	lastIncludeCal     bool
 	lastVCRange        string
 	lastVCMachine      string
 	lastHeatmapMachine string
 	lastVCHeatMachine  string
+	statsCalls         int
 }
 
-func (s *stubDataSource) GetHeatmapForMachine(machine string) []tracker.HeatmapPoint {
+func (s *stubDataSource) waitOrCancel(ctx context.Context) bool {
+	if s.blockCh == nil {
+		return ctx.Err() == nil
+	}
+	select {
+	case <-s.blockCh:
+		return ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (s *stubDataSource) GetHeatmapContext(ctx context.Context, machine string) []tracker.HeatmapPoint {
+	if !s.waitOrCancel(ctx) {
+		return []tracker.HeatmapPoint{}
+	}
 	s.lastHeatmapMachine = machine
 	return s.heatmap
 }
 
-func (s *stubDataSource) GetStatsForMachine(timeRange, machine string) tracker.Stats {
+func (s *stubDataSource) GetStatsContext(ctx context.Context, timeRange, machine string, includeCalendar bool) tracker.Stats {
+	s.statsCalls++
+	if !s.waitOrCancel(ctx) {
+		return tracker.Stats{}
+	}
 	s.lastStatsRange = timeRange
 	s.lastStatsMachine = machine
+	s.lastIncludeCal = includeCalendar
 	selected := "all"
 	if machine != "" {
 		selected = machine
+	}
+	cal := []tracker.TimePoint{}
+	if includeCalendar && s.calendar != nil {
+		cal = s.calendar
 	}
 	return tracker.Stats{
 		Total:           42,
@@ -53,7 +81,7 @@ func (s *stubDataSource) GetStatsForMachine(timeRange, machine string) tracker.S
 		TopCharKeys:     []tracker.KeyCount{},
 		TopSpecialKeys:  []tracker.KeyCount{},
 		History:         []tracker.TimePoint{},
-		Calendar:        []tracker.TimePoint{},
+		Calendar:        cal,
 		Mouse: tracker.MouseStats{
 			History:       []tracker.TimePoint{},
 			ClicksHistory: []tracker.TimePoint{},
@@ -63,7 +91,10 @@ func (s *stubDataSource) GetStatsForMachine(timeRange, machine string) tracker.S
 	}
 }
 
-func (s *stubDataSource) GetVideoCallStatsForMachine(timeRange, machine string) tracker.VideoCallStats {
+func (s *stubDataSource) GetVideoCallStatsContext(ctx context.Context, timeRange, machine string) tracker.VideoCallStats {
+	if !s.waitOrCancel(ctx) {
+		return tracker.VideoCallStats{}
+	}
 	s.lastVCRange = timeRange
 	s.lastVCMachine = machine
 	return tracker.VideoCallStats{
@@ -76,7 +107,10 @@ func (s *stubDataSource) GetVideoCallStatsForMachine(timeRange, machine string) 
 	}
 }
 
-func (s *stubDataSource) GetVideoCallHeatmapForMachine(machine string) []tracker.HeatmapPoint {
+func (s *stubDataSource) GetVideoCallHeatmapContext(ctx context.Context, machine string) []tracker.HeatmapPoint {
+	if !s.waitOrCancel(ctx) {
+		return []tracker.HeatmapPoint{}
+	}
 	s.lastVCHeatMachine = machine
 	return s.videoCallHeatmap
 }
@@ -691,4 +725,126 @@ func TestLiveTrackerFederationEndpointsAndFallback(t *testing.T) {
 	if len(peerVCHeatmap) != 1 || peerVCHeatmap[0].App != "Slack" {
 		t.Fatalf("peer vc heatmap = %+v, want 1 point with App=Slack", peerVCHeatmap)
 	}
+}
+
+func TestIncludeCalendarQueryParamAndHTTPContextCancellation(t *testing.T) {
+	// 1. Verify stub propagation of include_calendar query param.
+	stub := &stubDataSource{
+		calendar: []tracker.TimePoint{{Time: 1700000000, Count: 123}},
+	}
+	mux := http.NewServeMux()
+	registerDashboardRoutes(mux, assets, stub, nil)
+
+	for _, tc := range []struct {
+		query       string
+		wantInclude bool
+		wantCalLen  int
+	}{
+		{"?range=7d", true, 1},
+		{"?range=7d&include_calendar=1", true, 1},
+		{"?range=7d&include_calendar=true", true, 1},
+		{"?range=7d&include_calendar=0", false, 0},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/stats"+tc.query, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/stats%s status = %d, want 200", tc.query, rec.Code)
+		}
+		if stub.lastIncludeCal != tc.wantInclude {
+			t.Fatalf("GET /api/stats%s includeCalendar = %v, want %v", tc.query, stub.lastIncludeCal, tc.wantInclude)
+		}
+		var payload tracker.Stats
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("decode /api/stats%s: %v", tc.query, err)
+		}
+		if payload.Calendar == nil || len(payload.Calendar) != tc.wantCalLen {
+			t.Fatalf("GET /api/stats%s calendar = %#v, want non-nil len %d", tc.query, payload.Calendar, tc.wantCalLen)
+		}
+	}
+
+	// 2. Verify live Tracker + HTTP r.Context() cancellation and include_calendar=0 cache safety.
+	dataHome := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", dataHome)
+	tr := tracker.NewTracker()
+	t.Cleanup(func() { _ = tr.Close() })
+
+	tr.Increment("a")
+	tr.Increment("b")
+	tr.TrackVideoCall(true, true, true, "Zoom")
+	tr.Flush()
+
+	srv := NewServer("127.0.0.1:2112", tr, nil)
+
+	// Pre-canceled HTTP requests across all 4 tracker endpoints must abort cleanly without poisoning caches.
+	for _, path := range []string{
+		"/api/stats?range=30d",
+		"/api/videocall/stats?range=30d",
+		"/api/heatmap",
+		"/api/videocall/heatmap",
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		req := httptest.NewRequest(http.MethodGet, "http://localhost:2112"+path, nil).WithContext(ctx)
+		req.Host = "localhost:2112"
+		rec := httptest.NewRecorder()
+		srv.Handler.ServeHTTP(rec, req)
+		if rec.Body.Len() != 0 {
+			t.Fatalf("expected empty body for canceled HTTP request %s, got %q", path, rec.Body.String())
+		}
+	}
+
+	// Request with include_calendar=0 returns empty calendar array, while subsequent default request returns non-empty calendar!
+	reqNoCal := httptest.NewRequest(http.MethodGet, "http://localhost:2112/api/stats?range=30d&include_calendar=0", nil)
+	reqNoCal.Host = "localhost:2112"
+	recNoCal := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(recNoCal, reqNoCal)
+	if recNoCal.Code != http.StatusOK {
+		t.Fatalf("GET /api/stats?range=30d&include_calendar=0 status = %d, want 200", recNoCal.Code)
+	}
+	var stNoCal tracker.Stats
+	if err := json.Unmarshal(recNoCal.Body.Bytes(), &stNoCal); err != nil {
+		t.Fatalf("decode stNoCal: %v", err)
+	}
+	if stNoCal.Total != 2 || len(stNoCal.Calendar) != 0 {
+		t.Fatalf("stNoCal = Total:%d Calendar:%+v, want Total=2 Calendar=[]", stNoCal.Total, stNoCal.Calendar)
+	}
+
+	reqWithCal := httptest.NewRequest(http.MethodGet, "http://localhost:2112/api/stats?range=30d", nil)
+	reqWithCal.Host = "localhost:2112"
+	recWithCal := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(recWithCal, reqWithCal)
+	if recWithCal.Code != http.StatusOK {
+		t.Fatalf("GET /api/stats?range=30d status = %d, want 200", recWithCal.Code)
+	}
+	var stWithCal tracker.Stats
+	if err := json.Unmarshal(recWithCal.Body.Bytes(), &stWithCal); err != nil {
+		t.Fatalf("decode stWithCal: %v", err)
+	}
+	if stWithCal.Total != 2 || len(stWithCal.Calendar) == 0 {
+		t.Fatalf("stWithCal = Total:%d Calendar:%+v, want Total=2 non-empty Calendar", stWithCal.Total, stWithCal.Calendar)
+	}
+
+	// In-flight HTTP cancellation using blocking stubDataSource.
+	blockCh := make(chan struct{})
+	blockStub := &stubDataSource{blockCh: blockCh}
+	blockMux := http.NewServeMux()
+	registerDashboardRoutes(blockMux, assets, blockStub, nil)
+
+	inFlightCtx, cancelInFlight := context.WithCancel(context.Background())
+	doneCh := make(chan struct{})
+	go func() {
+		defer close(doneCh)
+		req := httptest.NewRequest(http.MethodGet, "/api/stats?range=1y", nil).WithContext(inFlightCtx)
+		rec := httptest.NewRecorder()
+		blockMux.ServeHTTP(rec, req)
+	}()
+	time.Sleep(10 * time.Millisecond)
+	cancelInFlight()
+	select {
+	case <-doneCh:
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("in-flight HTTP handler did not abort promptly on r.Context() cancel")
+	}
+	close(blockCh)
 }

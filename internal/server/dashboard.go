@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
 	"io/fs"
@@ -14,10 +15,10 @@ import (
 var assets embed.FS
 
 type dashboardDataSource interface {
-	GetHeatmapForMachine(machine string) []tracker.HeatmapPoint
-	GetStatsForMachine(timeRange, machine string) tracker.Stats
-	GetVideoCallStatsForMachine(timeRange, machine string) tracker.VideoCallStats
-	GetVideoCallHeatmapForMachine(machine string) []tracker.HeatmapPoint
+	GetHeatmapContext(ctx context.Context, machine string) []tracker.HeatmapPoint
+	GetStatsContext(ctx context.Context, timeRange, machine string, includeCalendar bool) tracker.Stats
+	GetVideoCallStatsContext(ctx context.Context, timeRange, machine string) tracker.VideoCallStats
+	GetVideoCallHeatmapContext(ctx context.Context, machine string) []tracker.HeatmapPoint
 }
 
 func RegisterDashboard(mux *http.ServeMux, t *tracker.Tracker, vc videocall.Detector) {
@@ -50,10 +51,17 @@ func registerDashboardRoutes(mux *http.ServeMux, assetFS fs.ReadFileFS, src dash
 	})
 
 	mux.HandleFunc("/api/heatmap", func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		if ctx.Err() != nil {
+			return
+		}
 		machine := r.URL.Query().Get("machine")
 		var data []tracker.HeatmapPoint
 		if src != nil {
-			data = src.GetHeatmapForMachine(machine)
+			data = src.GetHeatmapContext(ctx, machine)
+			if ctx.Err() != nil {
+				return
+			}
 		}
 		if data == nil {
 			data = []tracker.HeatmapPoint{}
@@ -62,11 +70,20 @@ func registerDashboardRoutes(mux *http.ServeMux, assetFS fs.ReadFileFS, src dash
 	})
 
 	mux.HandleFunc("/api/stats", func(w http.ResponseWriter, r *http.Request) {
-		timeRange := normalizeRange(r.URL.Query().Get("range"), "1h")
-		machine := r.URL.Query().Get("machine")
+		ctx := r.Context()
+		if ctx.Err() != nil {
+			return
+		}
+		q := r.URL.Query()
+		timeRange := normalizeRange(q.Get("range"), "1h")
+		machine := q.Get("machine")
+		includeCalendar := q.Get("include_calendar") != "0"
 		var stats tracker.Stats
 		if src != nil {
-			stats = src.GetStatsForMachine(timeRange, machine)
+			stats = src.GetStatsContext(ctx, timeRange, machine, includeCalendar)
+			if ctx.Err() != nil {
+				return
+			}
 		} else {
 			stats = tracker.Stats{
 				SelectedMachine:      "all",
@@ -74,6 +91,9 @@ func registerDashboardRoutes(mux *http.ServeMux, assetFS fs.ReadFileFS, src dash
 				BusiestHour:          -1,
 				BusiestDay:           -1,
 			}
+		}
+		if !includeCalendar {
+			stats.Calendar = []tracker.TimePoint{}
 		}
 		if stats.Machines == nil {
 			stats.Machines = []string{}
@@ -116,6 +136,9 @@ func registerDashboardRoutes(mux *http.ServeMux, assetFS fs.ReadFileFS, src dash
 	})
 
 	mux.HandleFunc("/api/videocall", func(w http.ResponseWriter, r *http.Request) {
+		if r.Context().Err() != nil {
+			return
+		}
 		if vc != nil {
 			writeJSON(w, vc.GetState())
 		} else {
@@ -124,11 +147,19 @@ func registerDashboardRoutes(mux *http.ServeMux, assetFS fs.ReadFileFS, src dash
 	})
 
 	mux.HandleFunc("/api/videocall/stats", func(w http.ResponseWriter, r *http.Request) {
-		timeRange := normalizeRange(r.URL.Query().Get("range"), "24h")
-		machine := r.URL.Query().Get("machine")
+		ctx := r.Context()
+		if ctx.Err() != nil {
+			return
+		}
+		q := r.URL.Query()
+		timeRange := normalizeRange(q.Get("range"), "24h")
+		machine := q.Get("machine")
 		var stats tracker.VideoCallStats
 		if src != nil {
-			stats = src.GetVideoCallStatsForMachine(timeRange, machine)
+			stats = src.GetVideoCallStatsContext(ctx, timeRange, machine)
+			if ctx.Err() != nil {
+				return
+			}
 		} else {
 			stats = tracker.VideoCallStats{
 				BucketSeconds: vcBucketSeconds(timeRange),
@@ -150,10 +181,17 @@ func registerDashboardRoutes(mux *http.ServeMux, assetFS fs.ReadFileFS, src dash
 	})
 
 	mux.HandleFunc("/api/videocall/heatmap", func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		if ctx.Err() != nil {
+			return
+		}
 		machine := r.URL.Query().Get("machine")
 		var data []tracker.HeatmapPoint
 		if src != nil {
-			data = src.GetVideoCallHeatmapForMachine(machine)
+			data = src.GetVideoCallHeatmapContext(ctx, machine)
+			if ctx.Err() != nil {
+				return
+			}
 		}
 		if data == nil {
 			data = []tracker.HeatmapPoint{}
