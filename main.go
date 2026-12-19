@@ -1,13 +1,21 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/getlantern/systray"
@@ -18,7 +26,16 @@ import (
 	webview "github.com/webview/webview_go"
 )
 
-var isMini = flag.Bool("mini", false, "Start in mini dashboard mode")
+var (
+	isMini     = flag.Bool("mini", false, "Start in mini dashboard mode")
+	listenAddr = flag.String("addr", "127.0.0.1:2112", "HTTP listen address")
+
+	appMu    sync.Mutex
+	appTrack *tracker.Tracker
+	appVC    videocall.Detector
+	quitOnce sync.Once
+	quitCh   = make(chan struct{})
+)
 
 func main() {
 	flag.Parse()
@@ -34,18 +51,12 @@ func onReady() {
 	systray.SetTitle("BusyGraph")
 	systray.SetTooltip("BusyGraph Keystroke Tracker")
 
-	// Clean up any stale lock file from previous run
-	lockFile := getMiniLockPath()
-	if err := os.Remove(lockFile); err == nil {
-		log.Printf("DEBUG: Cleaned up stale lock file: %s", lockFile)
-	}
-
 	// Menu items:
-	// Quick stats display (non-clickable)
-	mKeysToday := systray.AddMenuItem("Keys: -", "Total keystrokes today")
-	mKPM := systray.AddMenuItem("KPM: -", "Keystrokes per minute")
-	mMouse := systray.AddMenuItem("Mouse: -", "Mouse distance today")
-	mKeysToday.Disable()
+	// Quick stats display (non-clickable, rolling last 24h window)
+	mKeysLast24h := systray.AddMenuItem("Keys: -", "Total keystrokes (last 24h)")
+	mKPM := systray.AddMenuItem("KPM: -", "Keystrokes per minute (last 24h)")
+	mMouse := systray.AddMenuItem("Mouse: -", "Mouse distance (last 24h)")
+	mKeysLast24h.Disable()
 	mKPM.Disable()
 	mMouse.Disable()
 
@@ -68,22 +79,34 @@ func onReady() {
 	})
 	vc.Start(5 * time.Second)
 
+	appMu.Lock()
+	appTrack = t
+	appVC = vc
+	appMu.Unlock()
+
 	// Start hook in a goroutine
 	go func() {
 		hook.Start(t)
 	}()
 
 	// Start metrics server in a goroutine
+	addr := *listenAddr
 	go func() {
-		server.Start(":2112", t, vc)
+		server.Start(addr, t, vc)
 	}()
 
 	// Update stats in menu periodically
 	go func() {
-		updateMenuStats(t, mKeysToday, mKPM, mMouse)
+		updateMenuStats(t, mKeysLast24h, mKPM, mMouse)
 		ticker := time.NewTicker(5 * time.Second)
-		for range ticker.C {
-			updateMenuStats(t, mKeysToday, mKPM, mMouse)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				updateMenuStats(t, mKeysLast24h, mKPM, mMouse)
+			case <-quitCh:
+				return
+			}
 		}
 	}()
 
@@ -92,14 +115,13 @@ func onReady() {
 		for {
 			select {
 			case <-mQuickStats.ClickedCh:
-				log.Println("DEBUG: Quick Stats menu item clicked")
 				openQuickStatsWindow()
 			case <-mDashboard.ClickedCh:
-				log.Println("DEBUG: Open Dashboard menu item clicked")
-				openBrowser("http://localhost:2112/dashboard")
+				openBrowser(localURL(addr, "/dashboard"))
 			case <-mQuit.ClickedCh:
-				log.Println("DEBUG: Quit menu item clicked")
 				systray.Quit()
+				return
+			case <-quitCh:
 				return
 			}
 		}
@@ -112,7 +134,7 @@ func updateMenuStats(t *tracker.Tracker, mKeys, mKPM, mMouse *systray.MenuItem) 
 	// Format keystrokes with comma separator
 	mKeys.SetTitle(fmt.Sprintf("Keys: %s", formatNumber(stats.Total)))
 
-	// Show current KPM (avg for the day)
+	// Show KPM (avg over last 24h)
 	mKPM.SetTitle(fmt.Sprintf("KPM: %.1f avg, %d max", stats.KPM.Avg, stats.KPM.Max))
 
 	// Mouse distance (convert pixels to meters, assuming 96 DPI)
@@ -121,10 +143,63 @@ func updateMenuStats(t *tracker.Tracker, mKeys, mKPM, mMouse *systray.MenuItem) 
 }
 
 func formatNumber(n int) string {
-	if n < 1000 {
-		return fmt.Sprintf("%d", n)
+	s := strconv.Itoa(n)
+	neg := false
+	if strings.HasPrefix(s, "-") {
+		neg = true
+		s = s[1:]
 	}
-	return fmt.Sprintf("%d,%03d", n/1000, n%1000)
+	if len(s) <= 3 {
+		if neg {
+			return "-" + s
+		}
+		return s
+	}
+
+	var b strings.Builder
+	b.Grow(len(s) + (len(s)-1)/3 + 1)
+	if neg {
+		b.WriteByte('-')
+	}
+	rem := len(s) % 3
+	if rem > 0 {
+		b.WriteString(s[:rem])
+		s = s[rem:]
+		if len(s) > 0 {
+			b.WriteByte(',')
+		}
+	}
+	for len(s) > 3 {
+		b.WriteString(s[:3])
+		b.WriteByte(',')
+		s = s[3:]
+	}
+	b.WriteString(s)
+	return b.String()
+}
+
+func localURL(addr, path string) string {
+	if path != "" && !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return "http://127.0.0.1:2112" + path
+	}
+
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "http://" + addr + path
+	}
+
+	if host == "" {
+		host = "127.0.0.1"
+	} else if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+
+	return "http://" + net.JoinHostPort(host, port) + path
 }
 
 func openBrowser(url string) {
@@ -160,6 +235,9 @@ func openBrowser(url string) {
 			lastErr = err
 			continue
 		}
+		go func() {
+			_ = cmd.Wait()
+		}()
 
 		log.Printf("Opened dashboard using %q", args[0])
 		return
@@ -169,49 +247,176 @@ func openBrowser(url string) {
 }
 
 func getMiniLockPath() string {
-	return filepath.Join(os.TempDir(), "busygraph-mini.lock")
+	var baseDir string
+	if runtimeDir := os.Getenv("XDG_RUNTIME_DIR"); runtimeDir != "" {
+		baseDir = filepath.Join(runtimeDir, "busygraph")
+	} else if dataDir := os.Getenv("XDG_DATA_HOME"); dataDir != "" {
+		baseDir = filepath.Join(dataDir, "busygraph")
+	} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+		baseDir = filepath.Join(home, ".local", "share", "busygraph")
+	} else {
+		baseDir = filepath.Join(os.TempDir(), fmt.Sprintf("busygraph-%d", os.Getuid()))
+	}
+
+	if err := os.MkdirAll(baseDir, 0700); err != nil {
+		log.Printf("Error creating lock directory %s: %v", baseDir, err)
+	}
+	return filepath.Join(baseDir, "mini.lock")
+}
+
+func isLockWouldBlock(err error) bool {
+	return errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN)
+}
+
+func tryAcquireMiniLock(lockPath string, pid int) (*os.File, bool, error) {
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0700); err != nil {
+		return nil, false, err
+	}
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if isLockWouldBlock(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+
+	if err := f.Truncate(0); err != nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+		return nil, false, err
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+		return nil, false, err
+	}
+	if _, err := fmt.Fprintf(f, "%d\n", pid); err != nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+		return nil, false, err
+	}
+	_ = f.Sync()
+	return f, true, nil
+}
+
+func probeMiniLock(lockPath string) (bool, int, error) {
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0700); err != nil {
+		return false, 0, err
+	}
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return false, 0, err
+	}
+	defer f.Close()
+
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		return false, 0, nil
+	} else if !isLockWouldBlock(err) {
+		return false, 0, err
+	}
+
+	pid := readLockPID(f)
+	if pid == 0 {
+		time.Sleep(10 * time.Millisecond)
+		pid = readLockPID(f)
+	}
+	return true, pid, nil
+}
+
+func readLockPID(f *os.File) int {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return 0
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 64))
+	if err != nil {
+		return 0
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || pid <= 0 {
+		return 0
+	}
+	return pid
 }
 
 func openQuickStatsWindow() {
-	log.Println("DEBUG: openQuickStatsWindow called")
-	// Check if mini window is already open
 	lockFile := getMiniLockPath()
-	log.Printf("DEBUG: Checking lock file: %s", lockFile)
-	if _, err := os.Stat(lockFile); err == nil {
-		// Window exists, try to focus it
-		log.Println("DEBUG: Lock file exists, focusing existing window")
-		focusMiniWindow()
+	running, pid, err := probeMiniLock(lockFile)
+	if err != nil {
+		log.Printf("Error probing quick stats lock %s: %v", lockFile, err)
+	}
+	if running {
+		focusMiniWindow(pid)
 		return
 	}
-	log.Println("DEBUG: No lock file, opening new window")
 
 	exe, err := os.Executable()
 	if err != nil {
 		log.Printf("Error getting executable: %v", err)
 		return
 	}
-	log.Printf("DEBUG: Starting %s --mini", exe)
-	exec.Command(exe, "--mini").Start()
+	cmd := exec.Command(exe, "--mini", "-addr", *listenAddr)
+	if err := cmd.Start(); err != nil {
+		log.Printf("Error starting quick stats window: %v", err)
+		return
+	}
+	go func() {
+		_ = cmd.Wait()
+	}()
 }
 
-func focusMiniWindow() {
-	if runtime.GOOS == "darwin" {
-		// Use AppleScript to bring the window to front
-		script := `tell application "System Events" to set frontmost of (first process whose name contains "busygraph") to true`
-		exec.Command("osascript", "-e", script).Run()
+func focusMiniWindow(pid int) {
+	if pid <= 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	switch runtime.GOOS {
+	case "darwin":
+		script := fmt.Sprintf(`tell application "System Events" to set frontmost of (first process whose unix id is %d) to true`, pid)
+		_ = exec.CommandContext(ctx, "osascript", "-e", script).Run()
+	case "linux":
+		pidStr := strconv.Itoa(pid)
+		if _, err := exec.LookPath("xdotool"); err == nil {
+			if exec.CommandContext(ctx, "xdotool", "search", "--pid", pidStr, "windowactivate").Run() == nil {
+				return
+			}
+		}
+		if _, err := exec.LookPath("wmctrl"); err == nil {
+			if out, err := exec.CommandContext(ctx, "wmctrl", "-lp").Output(); err == nil {
+				for _, line := range strings.Split(string(out), "\n") {
+					fields := strings.Fields(line)
+					if len(fields) >= 3 && fields[2] == pidStr {
+						if exec.CommandContext(ctx, "wmctrl", "-i", "-a", fields[0]).Run() == nil {
+							return
+						}
+					}
+				}
+			}
+			_ = exec.CommandContext(ctx, "wmctrl", "-a", "BusyGraph Quick Stats").Run()
+		}
 	}
 }
 
 func openQuickStats() {
-	// Create lock file
 	lockFile := getMiniLockPath()
-	f, err := os.Create(lockFile)
+	f, locked, err := tryAcquireMiniLock(lockFile, os.Getpid())
 	if err != nil {
-		log.Printf("Error creating lock file: %v", err)
-	} else {
-		f.Close()
+		log.Printf("Error acquiring quick stats lock %s: %v", lockFile, err)
+		return
 	}
-	defer os.Remove(lockFile)
+	if !locked {
+		return
+	}
+	defer func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}()
 
 	debug := false
 	w := webview.New(debug)
@@ -219,11 +424,26 @@ func openQuickStats() {
 
 	w.SetTitle("BusyGraph Quick Stats")
 	w.SetSize(460, 520, webview.HintNone)
-	w.Navigate("http://localhost:2112/mini")
+	w.Navigate(localURL(*listenAddr, "/mini"))
 	w.Run()
 }
 
 func onExit() {
 	log.Println("BusyGraph exiting...")
+	quitOnce.Do(func() {
+		close(quitCh)
+	})
+
+	appMu.Lock()
+	vc := appVC
+	t := appTrack
+	appMu.Unlock()
+
+	if vc != nil {
+		vc.Stop()
+	}
 	hook.Stop()
+	if t != nil {
+		t.Flush()
+	}
 }
