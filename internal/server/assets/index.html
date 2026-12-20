@@ -572,6 +572,13 @@
             z-index: 3;
         }
 
+        .day-cell.is-sync-hover:not(.is-selected) {
+            transform: scale(1.18);
+            outline: 1.5px solid var(--text);
+            outline-offset: 1px;
+            z-index: 2;
+        }
+
         .day-cell.l1 {
             background: var(--calendar-1);
         }
@@ -769,7 +776,7 @@
         }
 
         .chart-panel {
-            padding: 13px 15px;
+            padding: 14px 16px;
             position: relative;
         }
 
@@ -802,7 +809,11 @@
         }
 
         .chart-wrap--compact {
-            height: 176px;
+            height: 180px;
+        }
+
+        .chart-wrap--hbar {
+            height: 188px;
         }
 
         /* Call Status Pill & Spinners */
@@ -1153,36 +1164,34 @@
                         <p class="metric-sub" id="backspaceSub">0 backspaces</p>
                     </article>
                 </div>
-                <div class="chart-grid">
-                    <article class="chart-panel">
-                        <div class="chart-header">
-                            <h3 id="historyChartTitle">Keystrokes / Minute</h3>
-                            <span class="chart-unit" id="historyChartUnit">60s buckets</span>
+                <article class="chart-panel chart-single">
+                    <div class="chart-header">
+                        <h3 id="historyChartTitle">Keystrokes / Minute</h3>
+                        <span class="chart-unit" id="historyChartUnit">60s buckets</span>
+                    </div>
+                    <div class="chart-wrap">
+                        <canvas id="historyChart" role="img" aria-label="Keystrokes cadence history chart" tabindex="0"></canvas>
+                        <div id="historySpinner" class="chart-spinner is-hidden" aria-hidden="true">
+                            <div class="spinner spinner--keyboard"></div>
                         </div>
-                        <div class="chart-wrap">
-                            <canvas id="historyChart" role="img" aria-label="Keystrokes cadence history chart" tabindex="0"></canvas>
-                            <div id="historySpinner" class="chart-spinner is-hidden" aria-hidden="true">
-                                <div class="spinner spinner--keyboard"></div>
-                            </div>
+                    </div>
+                </article>
+                <article class="chart-panel chart-single">
+                    <div class="chart-header">
+                        <h3>Top Keys</h3>
+                        <div class="seg-control" id="keyFilterControl" role="group" aria-label="Filter top keys">
+                            <button type="button" class="seg-btn is-active" data-key-filter="all" aria-pressed="true">All</button>
+                            <button type="button" class="seg-btn" data-key-filter="printable" aria-pressed="false">Printable</button>
+                            <button type="button" class="seg-btn" data-key-filter="special" aria-pressed="false">Special</button>
                         </div>
-                    </article>
-                    <article class="chart-panel">
-                        <div class="chart-header">
-                            <h3>Top Keys</h3>
-                            <div class="seg-control" id="keyFilterControl" role="group" aria-label="Filter top keys">
-                                <button type="button" class="seg-btn is-active" data-key-filter="all" aria-pressed="true">All</button>
-                                <button type="button" class="seg-btn" data-key-filter="printable" aria-pressed="false">Printable</button>
-                                <button type="button" class="seg-btn" data-key-filter="special" aria-pressed="false">Special</button>
-                            </div>
+                    </div>
+                    <div class="chart-wrap chart-wrap--hbar">
+                        <canvas id="keysChart" role="img" aria-label="Top keys frequency bar chart" tabindex="0"></canvas>
+                        <div id="keysSpinner" class="chart-spinner is-hidden" aria-hidden="true">
+                            <div class="spinner spinner--keyboard"></div>
                         </div>
-                        <div class="chart-wrap">
-                            <canvas id="keysChart" role="img" aria-label="Top keys frequency bar chart" tabindex="0"></canvas>
-                            <div id="keysSpinner" class="chart-spinner is-hidden" aria-hidden="true">
-                                <div class="spinner spinner--keyboard"></div>
-                            </div>
-                        </div>
-                    </article>
-                </div>
+                    </div>
+                </article>
             </section>
 
             <section class="section-block">
@@ -1251,32 +1260,30 @@
                         <p class="metric-sub" id="camMicSub">0% camera share</p>
                     </article>
                 </div>
-                <div class="chart-grid">
-                    <article class="chart-panel">
-                        <div class="chart-header">
-                            <h3>Call Time by App</h3>
-                            <span class="chart-unit">Duration</span>
+                <article class="chart-panel chart-single">
+                    <div class="chart-header">
+                        <h3 id="callTimelineTitle">Hourly Call Minutes</h3>
+                        <span class="chart-unit" id="callTimelineUnit">60m buckets</span>
+                    </div>
+                    <div class="chart-wrap chart-wrap--compact">
+                        <canvas id="callDailyChart" role="img" aria-label="Call minutes timeline bar chart" tabindex="0"></canvas>
+                        <div id="callDailySpinner" class="chart-spinner is-hidden" aria-hidden="true">
+                            <div class="spinner spinner--call"></div>
                         </div>
-                        <div class="chart-wrap chart-wrap--compact">
-                            <canvas id="callAppsChart" role="img" aria-label="Call time by application bar chart" tabindex="0"></canvas>
-                            <div id="callAppsSpinner" class="chart-spinner is-hidden" aria-hidden="true">
-                                <div class="spinner spinner--call"></div>
-                            </div>
+                    </div>
+                </article>
+                <article class="chart-panel chart-single">
+                    <div class="chart-header">
+                        <h3>Call Time by App</h3>
+                        <span class="chart-unit">Duration</span>
+                    </div>
+                    <div class="chart-wrap chart-wrap--compact">
+                        <canvas id="callAppsChart" role="img" aria-label="Call time by application bar chart" tabindex="0"></canvas>
+                        <div id="callAppsSpinner" class="chart-spinner is-hidden" aria-hidden="true">
+                            <div class="spinner spinner--call"></div>
                         </div>
-                    </article>
-                    <article class="chart-panel">
-                        <div class="chart-header">
-                            <h3 id="callTimelineTitle">Hourly Call Minutes</h3>
-                            <span class="chart-unit" id="callTimelineUnit">60m buckets</span>
-                        </div>
-                        <div class="chart-wrap chart-wrap--compact">
-                            <canvas id="callDailyChart" role="img" aria-label="Call minutes timeline bar chart" tabindex="0"></canvas>
-                            <div id="callDailySpinner" class="chart-spinner is-hidden" aria-hidden="true">
-                                <div class="spinner spinner--call"></div>
-                            </div>
-                        </div>
-                    </article>
-                </div>
+                    </div>
+                </article>
             </section>
         </main>
     </div>
@@ -1767,6 +1774,7 @@
             if (next === selectedMachine) return;
 
             pauseAndAbortPrefetch();
+            clearSyncHover();
             selectedMachine = next;
             requestGeneration += 1;
             if (statsAbortController) statsAbortController.abort();
@@ -1945,11 +1953,263 @@
             };
         }
 
+        const ALIGNED_PLOT_LEFT = 58;
+        const ALIGNED_PLOT_RIGHT = 14;
+        const CHART_FONT_FAMILY = '"Avenir Next", "IBM Plex Sans", "Adwaita Sans", "Segoe UI Variable", "SF Pro Text", "Segoe UI", "DejaVu Sans", "Noto Sans Symbols 2", sans-serif';
+
+        let heatmapState = null;
+        let heatmapHover = null;
+        let heatmapExternalHover = null;
+        let heatmapModelVersion = 1;
+        let cachedHeatmapModel = null;
+        let cachedHeatmapModelKey = '';
+        let lastHeatmapBaseKey = '';
+        const heatmapBaseCanvas = document.createElement('canvas');
+        const heatmapBufferCanvas = document.createElement('canvas');
+
+        let currentSharedDomain = null;
+        let lastStatsKey = '';
+        let lastCallTimelinePoints = [];
+        let calendarCellsByDay = new Map();
+        let currentSyncCalendarCell = null;
+        let activeSyncHover = null;
+
+        function formatLocalDayKey(date) {
+            return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        }
+
+        function parseLocalDayKey(dayKey) {
+            const [y, m, d] = dayKey.split('-').map(Number);
+            return new Date(y, m - 1, d, 0, 0, 0, 0);
+        }
+
+        function localMidnightUnixFromDayKey(dayKey) {
+            const [y, m, d] = dayKey.split('-').map(Number);
+            return Math.floor(new Date(y, m - 1, d, 0, 0, 0, 0).getTime() / 1000);
+        }
+
+        function nextLocalMidnightUnixFromDayKey(dayKey) {
+            const [y, m, d] = dayKey.split('-').map(Number);
+            return Math.floor(new Date(y, m - 1, d + 1, 0, 0, 0, 0).getTime() / 1000);
+        }
+
+        function nextLocalMidnightUnix(unixSec) {
+            const d = new Date(unixSec * 1000);
+            return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 0, 0, 0, 0).getTime() / 1000);
+        }
+
+        function localDayAndMinuteToUnix(dayKey, minuteOfDay) {
+            const [y, mo, d] = dayKey.split('-').map(Number);
+            const clampedMin = Math.max(0, Math.min(1439, Math.floor(minuteOfDay)));
+            const h = Math.floor(clampedMin / 60);
+            const min = clampedMin % 60;
+            return Math.floor(new Date(y, mo - 1, d, h, min, 30, 0).getTime() / 1000);
+        }
+
+        function buildYearDayTicks(days) {
+            const n = days.length;
+            if (n === 0) return [];
+            const ticks = [];
+            for (let i = 0; i < n; i++) {
+                const dt = parseLocalDayKey(days[i]);
+                if (dt.getDate() === 1) {
+                    ticks.push({
+                        ts: localMidnightUnixFromDayKey(days[i]),
+                        dayKey: days[i],
+                        frac: (i + 0.5) / n,
+                        label: fmtMonthDay.format(dt),
+                    });
+                }
+            }
+            if (ticks.length === 0) {
+                const step = Math.max(1, Math.floor(n / 6));
+                for (let i = 0; i < n; i += step) {
+                    const dt = parseLocalDayKey(days[i]);
+                    ticks.push({
+                        ts: localMidnightUnixFromDayKey(days[i]),
+                        dayKey: days[i],
+                        frac: (i + 0.5) / n,
+                        label: fmtMonthDay.format(dt),
+                    });
+                }
+            }
+            return ticks;
+        }
+
+        function collectLocalMidnightsInSpan(domainStart, domainEnd) {
+            const d0 = new Date(domainStart * 1000);
+            let cur = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), 0, 0, 0, 0);
+            if (Math.floor(cur.getTime() / 1000) < domainStart) {
+                cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1, 0, 0, 0, 0);
+            }
+            const out = [];
+            while (true) {
+                const ts = Math.floor(cur.getTime() / 1000);
+                if (ts > domainEnd) break;
+                out.push({ ts, date: new Date(cur) });
+                cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1, 0, 0, 0, 0);
+            }
+            return out;
+        }
+
+        function buildSharedTicksForWindow(range, domainStart, domainEnd) {
+            const ticks = [];
+            if (!(domainEnd > domainStart)) return ticks;
+
+            if (range === '30d') {
+                const midnights = collectLocalMidnightsInSpan(domainStart, domainEnd);
+                const lastIdx = midnights.length - 1;
+                for (let i = 0; i < midnights.length; i++) {
+                    if ((lastIdx - i) % 3 === 0) {
+                        ticks.push({
+                            ts: midnights[i].ts,
+                            label: fmtMonthDay.format(midnights[i].date),
+                        });
+                    }
+                }
+                return ticks;
+            }
+
+            if (range === '7d') {
+                const midnights = collectLocalMidnightsInSpan(domainStart, domainEnd);
+                for (let i = 0; i < midnights.length; i++) {
+                    const dt = midnights[i].date;
+                    ticks.push({
+                        ts: midnights[i].ts,
+                        label: `${WEEKDAY_SHORT[dt.getDay()]} ${fmtMonthDay.format(dt)}`,
+                    });
+                }
+                return ticks;
+            }
+
+            if (range === '24h') {
+                const d0 = new Date(domainStart * 1000);
+                let hOffset = 0;
+                while (hOffset <= 54) {
+                    const dt = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), hOffset, 0, 0, 0);
+                    const ts = Math.floor(dt.getTime() / 1000);
+                    if (ts > domainEnd) break;
+                    if (ts >= domainStart) {
+                        ticks.push({
+                            ts,
+                            label: formatHour(dt.getHours()),
+                        });
+                    }
+                    hOffset += 3;
+                }
+                return ticks;
+            }
+
+            // '1h' (10-minute clock boundaries)
+            const stepSec = 600;
+            let ts = Math.ceil(domainStart / stepSec) * stepSec;
+            while (ts <= domainEnd) {
+                ticks.push({
+                    ts,
+                    label: fmtTimeShort.format(ts * 1000),
+                });
+                ts += stepSec;
+            }
+            return ticks;
+        }
+
+        function buildSharedDomain(range, histSeries, histBucketSec) {
+            if (range === '1y') {
+                const hmModel = getHeatmapDataModel();
+                const days = hmModel.days;
+                const n = days.length;
+                const domainStart = n > 0 ? localMidnightUnixFromDayKey(days[0]) : 0;
+                const domainEnd = n > 0 ? nextLocalMidnightUnixFromDayKey(days[n - 1]) : 86400;
+                return {
+                    range: '1y',
+                    domainStart,
+                    domainEnd,
+                    ticks: hmModel.yearTicks,
+                    isDaySlots: true,
+                    totalSlots: n,
+                    allDayKeys: days,
+                    dayIndexMap: hmModel.dayIndexMap,
+                };
+            }
+
+            const meta = RANGE_META[range] || RANGE_META['24h'];
+            const bSec = histBucketSec || meta.bucketSec;
+            let domainStart;
+            let domainEnd;
+
+            if (Array.isArray(histSeries) && histSeries.length > 0) {
+                domainStart = histSeries[0].time;
+                domainEnd = histSeries[histSeries.length - 1].time + bSec;
+            } else {
+                const count = Math.max(1, Math.floor((meta.minutes * 60) / bSec));
+                const nowBucket = Math.floor(Math.floor(Date.now() / 1000) / bSec) * bSec;
+                domainStart = nowBucket - (count - 1) * bSec;
+                domainEnd = nowBucket + bSec;
+            }
+
+            return {
+                range,
+                domainStart,
+                domainEnd,
+                ticks: buildSharedTicksForWindow(range, domainStart, domainEnd),
+                isDaySlots: false,
+                totalSlots: 0,
+                allDayKeys: null,
+                dayIndexMap: null,
+            };
+        }
+
+        function buildSeriesTimeScale(sharedDomain, points, seriesBucketSec) {
+            const pts = Array.isArray(points) ? points : [];
+            const n = pts.length;
+            const timestamps = new Array(n);
+            const bucketEnds = new Array(n);
+            const dayKeys = new Array(n);
+            const slotFracs = sharedDomain.isDaySlots ? new Array(n) : null;
+
+            for (let i = 0; i < n; i++) {
+                const tStart = pts[i].time;
+                const dKey = formatLocalDayKey(new Date(tStart * 1000));
+                const tEnd = seriesBucketSec >= 86400
+                    ? nextLocalMidnightUnix(tStart)
+                    : (tStart + seriesBucketSec);
+                timestamps[i] = tStart;
+                bucketEnds[i] = tEnd;
+                dayKeys[i] = dKey;
+                if (sharedDomain.isDaySlots) {
+                    const slotIdx = sharedDomain.dayIndexMap && sharedDomain.dayIndexMap.has(dKey)
+                        ? sharedDomain.dayIndexMap.get(dKey)
+                        : -1;
+                    slotFracs[i] = slotIdx >= 0 && sharedDomain.totalSlots > 0
+                        ? { f0: slotIdx / sharedDomain.totalSlots, f1: (slotIdx + 1) / sharedDomain.totalSlots }
+                        : { f0: -1, f1: -1 };
+                }
+            }
+
+            return {
+                domainStart: sharedDomain.domainStart,
+                domainEnd: sharedDomain.domainEnd,
+                ticks: sharedDomain.ticks,
+                timestamps,
+                bucketEnds,
+                dayKeys,
+                isDaySlots: sharedDomain.isDaySlots,
+                totalSlots: sharedDomain.totalSlots,
+                allDayKeys: sharedDomain.allDayKeys,
+                dayIndexMap: sharedDomain.dayIndexMap,
+                slotFracs,
+            };
+        }
+
         function chartPlugins(opts = {}) {
             const palette = themePalette();
             return {
                 legend: { display: false },
                 emptyText: opts.emptyText || '',
+                syncHover: {
+                    lineColor: palette.text,
+                    haloColor: palette.panelStrong,
+                },
                 tooltip: {
                     backgroundColor: palette.panelStrong,
                     titleColor: palette.text,
@@ -1976,6 +2236,99 @@
         let currentBucketSec = 60;
         let currentSeriesType = getTimeSeriesChartType(currentRange);
 
+        function syncCalendarHoverHighlight(dayKey) {
+            const nextCell = dayKey ? (calendarCellsByDay.get(dayKey) || null) : null;
+            if (currentSyncCalendarCell === nextCell) return;
+            if (currentSyncCalendarCell) {
+                currentSyncCalendarCell.classList.remove('is-sync-hover');
+            }
+            if (nextCell) {
+                nextCell.classList.add('is-sync-hover');
+            }
+            currentSyncCalendarCell = nextCell;
+        }
+
+        function broadcastSyncHover(payload) {
+            if (!payload) {
+                clearSyncHover();
+                return;
+            }
+            activeSyncHover = payload;
+            const { source, ts, dayKey, minuteOfDay } = payload;
+
+            if (source !== 'heatmap') {
+                hideFloatingTooltip();
+            }
+
+            if (historyChart) {
+                historyChart.setExternalHover(source === 'history' ? null : { ts, dayKey, minuteOfDay });
+            }
+            if (mouseChart) {
+                mouseChart.setExternalHover(source === 'mouse' ? null : { ts, dayKey, minuteOfDay });
+            }
+            if (callDailyChart) {
+                callDailyChart.setExternalHover(source === 'call' ? null : { ts, dayKey, minuteOfDay });
+            }
+
+            if (source !== 'heatmap') {
+                heatmapHover = null;
+                heatmapExternalHover = {
+                    dayKey,
+                    ts,
+                    minuteOfDay: typeof minuteOfDay === 'number' ? minuteOfDay : null,
+                    isSubDay: currentRange !== '1y',
+                };
+                paintHeatmapWithOverlay();
+            } else if (heatmapExternalHover) {
+                heatmapExternalHover = null;
+            }
+
+            syncCalendarHoverHighlight(dayKey);
+        }
+
+        function clearSyncHover(source) {
+            if (source && activeSyncHover && activeSyncHover.source && activeSyncHover.source !== source) {
+                return;
+            }
+            activeSyncHover = null;
+            if (historyChart) historyChart.setExternalHover(null);
+            if (mouseChart) mouseChart.setExternalHover(null);
+            if (callDailyChart) callDailyChart.setExternalHover(null);
+            let needHeatmapRepaint = false;
+            if (heatmapHover) {
+                heatmapHover = null;
+                needHeatmapRepaint = true;
+            }
+            if (heatmapExternalHover) {
+                heatmapExternalHover = null;
+                needHeatmapRepaint = true;
+            }
+            if (needHeatmapRepaint) {
+                paintHeatmapWithOverlay();
+            }
+            syncCalendarHoverHighlight(null);
+        }
+
+        function handleSeriesChartHover(source, hit) {
+            if (!hit) {
+                clearSyncHover(source);
+                return;
+            }
+            const ts = hit.ts;
+            const dayKey = hit.dayKey || (Number.isFinite(ts) ? formatLocalDayKey(new Date(ts * 1000)) : '');
+            let minuteOfDay = null;
+            if (currentRange !== '1y' && Number.isFinite(ts)) {
+                const dt = new Date(ts * 1000);
+                minuteOfDay = dt.getHours() * 60 + dt.getMinutes();
+            }
+            broadcastSyncHover({
+                source,
+                ts,
+                dayKey,
+                minuteOfDay,
+            });
+        }
+
         function createHistoryChart(type) {
             const palette = themePalette();
             const isLine = type === 'line';
@@ -1999,6 +2352,11 @@
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
+                    layout: {
+                        fixedPadLeft: ALIGNED_PLOT_LEFT,
+                        fixedPadRight: ALIGNED_PLOT_RIGHT,
+                    },
+                    onHoverChange: (hit) => handleSeriesChartHover('history', hit),
                     plugins: chartPlugins({
                         emptyText: 'No keystrokes recorded in this window',
                         formatValue: (val) => `${Math.round(val).toLocaleString()} keys / ${bucketUnitNoun(currentBucketSec).short}`,
@@ -2031,6 +2389,11 @@
                 options: {
                     responsive: true,
                     maintainAspectRatio: false,
+                    layout: {
+                        fixedPadLeft: ALIGNED_PLOT_LEFT,
+                        fixedPadRight: ALIGNED_PLOT_RIGHT,
+                    },
+                    onHoverChange: (hit) => handleSeriesChartHover('mouse', hit),
                     plugins: chartPlugins({
                         emptyText: 'No pointer movement recorded in this window',
                         formatValue: (val) => `${formatMeters(val)} / ${bucketUnitNoun(currentBucketSec).short}`,
@@ -2102,15 +2465,20 @@
                 datasets: [{
                     label: 'Call Time',
                     data: [],
-                    backgroundColor: themePalette().callFill,
+                    backgroundColor: themePalette().call,
                     borderColor: themePalette().call,
                     borderRadius: 3,
-                    borderWidth: 1,
+                    borderWidth: 0,
                 }],
             },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                layout: {
+                    fixedPadLeft: ALIGNED_PLOT_LEFT,
+                    fixedPadRight: ALIGNED_PLOT_RIGHT,
+                },
+                onHoverChange: (hit) => handleSeriesChartHover('call', hit),
                 plugins: chartPlugins({
                     emptyText: 'No calls recorded in this window',
                     formatValue: (val) => {
@@ -2173,7 +2541,7 @@
             });
             callAppsChart.update('none');
 
-            callDailyChart.data.datasets[0].backgroundColor = palette.callFill;
+            callDailyChart.data.datasets[0].backgroundColor = palette.call;
             callDailyChart.data.datasets[0].borderColor = palette.call;
             callDailyChart.options.plugins = chartPlugins({
                 emptyText: 'No calls recorded in this window',
@@ -2191,14 +2559,16 @@
         /* Formatting & Rendering Windowed Telemetry */
         function formatHistoryBucketLabel(unixSeconds, bucketSec, rangeForFmt = currentRange) {
             const ms = unixSeconds * 1000;
+            const d = new Date(ms);
             if (bucketSec >= 86400) {
-                return fmtMonthDay.format(ms);
+                return `${WEEKDAY_SHORT[d.getDay()]}, ${fmtMonthDay.format(d)}`;
             }
             if (bucketSec >= 3600) {
                 if (rangeForFmt === '24h') {
-                    return fmtTimeShort.format(ms);
+                    const endStr = fmtTimeShort.format((unixSeconds + 3600) * 1000);
+                    return `${fmtTimeShort.format(ms)}–${endStr}`;
                 }
-                return fmtMonthDayHour.format(ms);
+                return `${WEEKDAY_SHORT[d.getDay()]} ${fmtMonthDay.format(d)} · ${formatHour(d.getHours())}`;
             }
             return fmtTimeShort.format(ms);
         }
@@ -2359,15 +2729,6 @@
         }
 
         /* Unified Daily Timeline Heatmap + Hover Crosshair + Day Inspector */
-        let heatmapState = null;
-        let heatmapHover = null;
-        let heatmapModelVersion = 1;
-        let cachedHeatmapModel = null;
-        let cachedHeatmapModelKey = '';
-        let lastHeatmapBaseKey = '';
-        const heatmapBaseCanvas = document.createElement('canvas');
-        const heatmapBufferCanvas = document.createElement('canvas');
-
         function setHeatmapPoints(activityPts, callPts) {
             cachedHeatmapPoints = Array.isArray(activityPts) ? activityPts : [];
             cachedCallHeatmapPoints = Array.isArray(callPts) ? callPts : [];
@@ -2375,32 +2736,13 @@
             cachedHeatmapModel = null;
         }
 
-        function formatLocalDayKey(date) {
-            return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-        }
-
-        function parseLocalDayKey(dayKey) {
-            const [y, m, d] = dayKey.split('-').map(Number);
-            return new Date(y, m - 1, d);
-        }
-
-        function buildTimelineDays(dayKeySet, today) {
-            const minStart = new Date(today);
-            minStart.setDate(today.getDate() - 29);
-
-            let cursor = new Date(minStart);
-            const sorted = Array.from(dayKeySet).sort();
-            if (sorted.length > 0) {
-                const earliest = parseLocalDayKey(sorted[0]);
-                if (earliest < cursor) {
-                    cursor = earliest;
-                }
-            }
-
+        function buildTimelineDays(_dayKeySet, today) {
+            const end = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0, 0);
+            let cursor = new Date(end.getFullYear() - 1, end.getMonth(), end.getDate(), 0, 0, 0, 0);
             const days = [];
-            while (cursor <= today) {
+            while (cursor <= end) {
                 days.push(formatLocalDayKey(cursor));
-                cursor.setDate(cursor.getDate() + 1);
+                cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1, 0, 0, 0, 0);
             }
             return days;
         }
@@ -2498,10 +2840,17 @@
             }
 
             const days = buildTimelineDays(daySet, today);
+            const dayIndexMap = new Map();
+            for (let i = 0; i < days.length; i++) {
+                dayIndexMap.set(days[i], i);
+            }
+            const yearTicks = buildYearDayTicks(days);
             const p95 = computePercentile(positiveValues, 0.95);
 
             return {
                 days,
+                dayIndexMap,
+                yearTicks,
                 inputByDay,
                 callByDay,
                 p95,
@@ -2536,14 +2885,19 @@
                 : 'Peak (p95)';
 
             const dpr = window.devicePixelRatio || 1;
-            const marginLeft = 48;
-            const marginRight = 10;
+            const marginLeft = ALIGNED_PLOT_LEFT;
+            const marginRight = ALIGNED_PLOT_RIGHT;
             const marginTop = 10;
             const marginBottom = 28;
 
-            const containerWidth = activityCanvas.parentElement ? activityCanvas.parentElement.clientWidth : 800;
-            const minGridW = Math.min(numDays * 3, 540);
-            const gridW = Math.max(containerWidth - marginLeft - marginRight, minGridW, numDays);
+            const scroller = activityCanvas.parentElement;
+            const scrollerRect = scroller ? scroller.getBoundingClientRect() : null;
+            const containerWidth = (scrollerRect && scrollerRect.width > 0)
+                ? scrollerRect.width
+                : (scroller ? scroller.clientWidth : 800);
+            const viewportW = window.innerWidth || document.documentElement.clientWidth || 1024;
+            const availableGridW = Math.max(120, containerWidth - marginLeft - marginRight);
+            const gridW = viewportW < 640 ? Math.max(availableGridW, 540) : availableGridW;
             const gridH = 264;
             const cssW = gridW + marginLeft + marginRight;
             const cssH = gridH + marginTop + marginBottom;
@@ -2656,7 +3010,7 @@
 
                 // Empty state overlay when zero recorded timeline data
                 if (!model.hasAnyData) {
-                    gctx.font = '500 12px "Avenir Next", "IBM Plex Sans", sans-serif';
+                    gctx.font = `500 12px ${CHART_FONT_FAMILY}`;
                     gctx.fillStyle = palette.subtle;
                     gctx.textAlign = 'center';
                     gctx.textBaseline = 'middle';
@@ -2665,12 +3019,12 @@
 
                 // Y-axis hour ticks
                 gctx.fillStyle = palette.subtle;
-                gctx.font = '11px "Avenir Next", "IBM Plex Sans", sans-serif';
+                gctx.font = `11px ${CHART_FONT_FAMILY}`;
                 gctx.textAlign = 'right';
                 gctx.textBaseline = 'middle';
                 for (let hour = 0; hour <= 24; hour += 3) {
                     const y = marginTop + hour * 60 * pxPerMinute;
-                    gctx.fillText(formatHour(hour === 24 ? 0 : hour), marginLeft - 6, y);
+                    gctx.fillText(formatHour(hour === 24 ? 0 : hour), marginLeft - 7, y);
                 }
 
                 lastHeatmapBaseKey = baseKey;
@@ -2687,7 +3041,7 @@
 
             // Selected Day highlight outline
             if (selectedDayKey) {
-                const selIdx = days.indexOf(selectedDayKey);
+                const selIdx = model.dayIndexMap.has(selectedDayKey) ? model.dayIndexMap.get(selectedDayKey) : -1;
                 if (selIdx >= 0) {
                     const sx = marginLeft + selIdx * pxPerDay;
                     bctx.save();
@@ -2705,28 +3059,44 @@
 
             // Active Range Span highlight along bottom axis
             const spanDays = (RANGE_META[currentRange] || RANGE_META['24h']).spanDays;
-            const spanStartIdx = Math.max(0, numDays - spanDays);
+            const spanStartIdx = currentRange === '1y' ? 0 : Math.max(0, numDays - spanDays);
             const spanX = marginLeft + spanStartIdx * pxPerDay;
             const spanW = Math.max(4, (numDays - spanStartIdx) * pxPerDay);
             bctx.fillStyle = palette.keyboard;
             bctx.fillRect(spanX, marginTop + gridH + 2, spanW, 2.5);
 
-            // X-axis date ticks
-            bctx.font = '11px "Avenir Next", "IBM Plex Sans", sans-serif';
+            // Shared 1st-of-month X-axis date ticks (identical positions & stride to 1Y Chart.timeScale.ticks)
+            bctx.font = `11px ${CHART_FONT_FAMILY}`;
             bctx.textAlign = 'center';
             bctx.textBaseline = 'top';
-            const maxLabels = Math.max(1, Math.min(numDays, Math.floor(gridW / 68)));
-            const step = Math.max(1, Math.ceil(numDays / maxLabels));
-            let lastLabelRight = -Infinity;
-            for (let i = 0; i < numDays; i += step) {
-                const x = marginLeft + (i + 0.5) * pxPerDay;
-                const date = parseLocalDayKey(days[i]);
-                const lbl = fmtMonthDay.format(date);
-                const halfW = bctx.measureText(lbl).width / 2;
-                if (x - halfW < lastLabelRight + 8) continue;
-                lastLabelRight = x + halfW;
-                bctx.fillStyle = i >= spanStartIdx ? palette.text : palette.subtle;
-                bctx.fillText(lbl, Math.max(marginLeft + halfW, Math.min(marginLeft + gridW - halfW, x)), marginTop + gridH + 8);
+            const rawTicks = model.yearTicks || [];
+            const positionedTicks = [];
+            for (let i = 0; i < rawTicks.length; i++) {
+                const tk = rawTicks[i];
+                const x = marginLeft + tk.frac * gridW;
+                const text = String(tk.label || '');
+                const halfW = bctx.measureText(text).width / 2;
+                const clampedX = Math.max(halfW + 2, Math.min(cssW - halfW - 2, x));
+                positionedTicks.push({ x, clampedX, halfW, text, frac: tk.frac, dayKey: tk.dayKey, ts: tk.ts });
+            }
+            const stride = typeof Chart.selectTimeTickStride === 'function'
+                ? Chart.selectTimeTickStride(positionedTicks, 8)
+                : 1;
+            const drawnTicks = [];
+            for (let i = 0; i < positionedTicks.length; i += stride) {
+                const t = positionedTicks[i];
+                const crispX = Math.round(t.x) + 0.5;
+                bctx.strokeStyle = palette.borderStrong;
+                bctx.lineWidth = 1;
+                bctx.beginPath();
+                bctx.moveTo(crispX, marginTop + gridH);
+                bctx.lineTo(crispX, marginTop + gridH + 5);
+                bctx.stroke();
+
+                const dayIdx = Math.floor(t.frac * numDays);
+                bctx.fillStyle = dayIdx >= spanStartIdx ? palette.text : palette.subtle;
+                bctx.fillText(t.text, t.clampedX, marginTop + gridH + 7);
+                drawnTicks.push(t);
             }
 
             heatmapState = {
@@ -2735,21 +3105,85 @@
                 cssW,
                 cssH,
                 marginLeft,
+                marginRight,
                 marginTop,
+                marginBottom,
+                plotLeft: marginLeft,
+                plotRight: marginLeft + gridW,
+                plotTop: marginTop,
+                plotBottom: marginTop + gridH,
                 gridW,
                 gridH,
                 pxPerDay,
                 pxPerMinute,
+                drawnTicks,
             };
+            activityCanvas.__busygraphHeatmap = heatmapState;
 
             paintHeatmapWithOverlay();
-            if (!didInitialHeatmapScroll && activityCanvas.parentElement && model.hasAnyData) {
-                const scroller = activityCanvas.parentElement;
+            if (!didInitialHeatmapScroll && scroller && model.hasAnyData) {
                 if (scroller.scrollWidth > scroller.clientWidth) {
                     scroller.scrollLeft = scroller.scrollWidth;
                 }
                 didInitialHeatmapScroll = true;
             }
+        }
+
+        function drawHeatmapVerticalCrosshair(ctx, cx, marginTop, gridH, palette) {
+            ctx.beginPath();
+            ctx.moveTo(cx, marginTop);
+            ctx.lineTo(cx, marginTop + gridH);
+            ctx.strokeStyle = palette.panelStrong;
+            ctx.globalAlpha = 0.68;
+            ctx.lineWidth = 3.2;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(cx, marginTop);
+            ctx.lineTo(cx, marginTop + gridH);
+            ctx.strokeStyle = palette.text;
+            ctx.globalAlpha = 0.84;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+        }
+
+        function drawHeatmapInlineSyncBadge(ctx, cx, marginLeft, marginTop, gridW, badgeText, palette) {
+            ctx.font = `600 11px ${CHART_FONT_FAMILY}`;
+            const textW = ctx.measureText(badgeText).width;
+            const padX = 7;
+            const dotSpace = 11;
+            const badgeW = Math.ceil(textW + padX * 2 + dotSpace);
+            const badgeH = 20;
+            const badgeY = marginTop + 4;
+            let badgeX = cx + 8;
+            if (badgeX + badgeW > marginLeft + gridW - 4) {
+                badgeX = cx - badgeW - 8;
+            }
+            badgeX = Math.max(marginLeft + 4, Math.min(marginLeft + gridW - badgeW - 4, badgeX));
+
+            ctx.globalAlpha = 0.94;
+            ctx.fillStyle = palette.panelStrong;
+            ctx.beginPath();
+            if (typeof ctx.roundRect === 'function') {
+                ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 5);
+            } else {
+                ctx.rect(badgeX, badgeY, badgeW, badgeH);
+            }
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = palette.borderStrong;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(badgeX + padX + 3, badgeY + badgeH / 2, 3, 0, Math.PI * 2);
+            ctx.fillStyle = palette.keyboard;
+            ctx.fill();
+
+            ctx.fillStyle = palette.text;
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(badgeText, badgeX + padX + dotSpace, badgeY + badgeH / 2 + 0.5);
         }
 
         function paintHeatmapWithOverlay() {
@@ -2759,36 +3193,98 @@
             ctx.clearRect(0, 0, activityCanvas.width, activityCanvas.height);
             ctx.drawImage(heatmapBufferCanvas, 0, 0);
 
-            if (!heatmapHover) return;
-            const { dpr, marginLeft, marginTop, gridW, gridH, pxPerDay, pxPerMinute } = heatmapState;
+            const { model, dpr, marginLeft, marginTop, gridW, gridH, pxPerDay, pxPerMinute } = heatmapState;
             const palette = themePalette();
-            const cx = marginLeft + (heatmapHover.dayIndex + 0.5) * pxPerDay;
-            const cy = marginTop + heatmapHover.minute * pxPerMinute;
 
-            ctx.save();
-            ctx.scale(dpr, dpr);
-            ctx.strokeStyle = palette.text;
-            ctx.globalAlpha = 0.45;
-            ctx.lineWidth = 1;
-            if (typeof ctx.setLineDash === 'function') ctx.setLineDash([3, 3]);
+            if (heatmapHover) {
+                const cx = marginLeft + (heatmapHover.dayIndex + 0.5) * pxPerDay;
+                const cy = marginTop + heatmapHover.minute * pxPerMinute;
 
-            ctx.beginPath();
-            ctx.moveTo(Math.round(cx) + 0.5, marginTop);
-            ctx.lineTo(Math.round(cx) + 0.5, marginTop + gridH);
-            ctx.moveTo(marginLeft, Math.round(cy) + 0.5);
-            ctx.lineTo(marginLeft + gridW, Math.round(cy) + 0.5);
-            ctx.stroke();
+                ctx.save();
+                ctx.scale(dpr, dpr);
+                drawHeatmapVerticalCrosshair(ctx, cx, marginTop, gridH, palette);
 
-            if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
-            ctx.globalAlpha = 1;
-            ctx.beginPath();
-            ctx.arc(cx, cy, 3, 0, Math.PI * 2);
-            ctx.fillStyle = palette.panelStrong;
-            ctx.fill();
-            ctx.strokeStyle = palette.text;
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-            ctx.restore();
+                ctx.strokeStyle = palette.text;
+                ctx.globalAlpha = 0.42;
+                ctx.lineWidth = 1;
+                if (typeof ctx.setLineDash === 'function') ctx.setLineDash([3, 3]);
+                ctx.beginPath();
+                ctx.moveTo(marginLeft, Math.round(cy) + 0.5);
+                ctx.lineTo(marginLeft + gridW, Math.round(cy) + 0.5);
+                ctx.stroke();
+                if (typeof ctx.setLineDash === 'function') ctx.setLineDash([]);
+
+                ctx.globalAlpha = 1;
+                ctx.beginPath();
+                ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+                ctx.fillStyle = palette.panelStrong;
+                ctx.fill();
+                ctx.strokeStyle = palette.text;
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+                ctx.restore();
+                return;
+            }
+
+            if (heatmapExternalHover && heatmapExternalHover.dayKey) {
+                const dayIndex = model.dayIndexMap.has(heatmapExternalHover.dayKey)
+                    ? model.dayIndexMap.get(heatmapExternalHover.dayKey)
+                    : -1;
+                if (dayIndex < 0) return;
+
+                const sx = marginLeft + dayIndex * pxPerDay;
+                const cx = marginLeft + (dayIndex + 0.5) * pxPerDay;
+                const colW = Math.max(pxPerDay, 2);
+
+                ctx.save();
+                ctx.scale(dpr, dpr);
+                ctx.fillStyle = palette.keyboard;
+                ctx.globalAlpha = 0.14;
+                ctx.fillRect(sx, marginTop, colW, gridH);
+
+                drawHeatmapVerticalCrosshair(ctx, cx, marginTop, gridH, palette);
+
+                const dateObj = parseLocalDayKey(heatmapExternalHover.dayKey);
+                const dateLabel = `${WEEKDAY_SHORT[dateObj.getDay()]}, ${fmtMonthDay.format(dateObj)}`;
+                let badgeLabel = dateLabel;
+
+                if (heatmapExternalHover.isSubDay && typeof heatmapExternalHover.minuteOfDay === 'number') {
+                    const mClamped = Math.max(0, Math.min(1439, heatmapExternalHover.minuteOfDay));
+                    const cy = marginTop + mClamped * pxPerMinute;
+                    const tickHalf = Math.max(5, Math.min(9, pxPerDay * 1.8));
+                    const tx0 = Math.max(marginLeft, cx - tickHalf);
+                    const tx1 = Math.min(marginLeft + gridW, cx + tickHalf);
+
+                    ctx.globalAlpha = 0.85;
+                    ctx.strokeStyle = palette.panelStrong;
+                    ctx.lineWidth = 3.5;
+                    ctx.beginPath();
+                    ctx.moveTo(tx0, cy);
+                    ctx.lineTo(tx1, cy);
+                    ctx.stroke();
+
+                    ctx.globalAlpha = 1;
+                    ctx.strokeStyle = palette.call;
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.moveTo(tx0, cy);
+                    ctx.lineTo(tx1, cy);
+                    ctx.stroke();
+
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+                    ctx.fillStyle = palette.call;
+                    ctx.fill();
+                    ctx.strokeStyle = palette.panelStrong;
+                    ctx.lineWidth = 1.25;
+                    ctx.stroke();
+
+                    badgeLabel = `${dateLabel} · ${formatMinuteOfDay(mClamped)}`;
+                }
+
+                drawHeatmapInlineSyncBadge(ctx, cx, marginLeft, marginTop, gridW, badgeLabel, palette);
+                ctx.restore();
+            }
         }
 
         function resolveNearestActiveMinute(dayKey, rawMinute) {
@@ -2814,10 +3310,7 @@
             const { model, marginLeft, marginTop, gridW, gridH, pxPerDay } = heatmapState;
 
             if (mx < marginLeft || mx > marginLeft + gridW || my < marginTop || my > marginTop + gridH) {
-                if (heatmapHover) {
-                    heatmapHover = null;
-                    paintHeatmapWithOverlay();
-                }
+                clearSyncHover('heatmap');
                 hideFloatingTooltip();
                 return;
             }
@@ -2828,7 +3321,16 @@
             const minute = resolveNearestActiveMinute(dayKey, rawMin);
 
             heatmapHover = { dayIndex, minute };
+            heatmapExternalHover = null;
             paintHeatmapWithOverlay();
+
+            const ts = localDayAndMinuteToUnix(dayKey, minute);
+            broadcastSyncHover({
+                source: 'heatmap',
+                ts,
+                dayKey,
+                minuteOfDay: minute,
+            });
 
             const dateObj = parseLocalDayKey(dayKey);
             const dateLabel = dateObj.toLocaleDateString(undefined, {
@@ -2857,10 +3359,12 @@
         });
 
         activityCanvas.addEventListener('mouseleave', () => {
-            if (heatmapHover) {
-                heatmapHover = null;
-                paintHeatmapWithOverlay();
-            }
+            clearSyncHover('heatmap');
+            hideFloatingTooltip();
+        });
+
+        activityCanvas.addEventListener('blur', () => {
+            clearSyncHover('heatmap');
             hideFloatingTooltip();
         });
 
@@ -2878,6 +3382,8 @@
             if (!heatmapState || heatmapState.model.days.length === 0) return;
             const days = heatmapState.model.days;
             if (ev.key === 'Escape') {
+                clearSyncHover('heatmap');
+                hideFloatingTooltip();
                 if (selectedDayKey) {
                     ev.preventDefault();
                     selectInspectedDay(null);
@@ -3053,6 +3559,7 @@
 
             const monthsFrag = document.createDocumentFragment();
             const cellsFrag = document.createDocumentFragment();
+            const nextCellsMap = new Map();
             let currentMonth = -1;
             let hasFocusableCell = false;
             const focusTargetKey = selectedDayKey || todayKey;
@@ -3112,11 +3619,17 @@
 
                 const humanDate = fmtFullDate.format(current);
                 cell.setAttribute('aria-label', `${humanDate}: ${count.toLocaleString()} keystrokes`);
+                nextCellsMap.set(dayKey, cell);
                 cellsFrag.appendChild(cell);
             }
 
+            calendarCellsByDay = nextCellsMap;
+            currentSyncCalendarCell = null;
             monthContainer.replaceChildren(monthsFrag);
             calendarGridEl.replaceChildren(cellsFrag);
+            if (activeSyncHover && activeSyncHover.dayKey) {
+                syncCalendarHoverHighlight(activeSyncHover.dayKey);
+            }
 
             if (!hasFocusableCell && calendarGridEl.lastElementChild) {
                 calendarGridEl.lastElementChild.tabIndex = 0;
@@ -3314,12 +3827,16 @@
             }
 
             const histSeries = Array.isArray(data.history) ? data.history : [];
+            currentSharedDomain = buildSharedDomain(targetRange, histSeries, currentBucketSec);
+            lastStatsKey = getRangeCacheKey(selectedMachine, targetRange);
+
             const histLabels = new Array(histSeries.length);
             const histValues = new Array(histSeries.length);
             for (let i = 0; i < histSeries.length; i++) {
                 histLabels[i] = formatHistoryBucketLabel(histSeries[i].time, currentBucketSec, targetRange);
                 histValues[i] = histSeries[i].count;
             }
+            historyChart.options.timeScale = buildSeriesTimeScale(currentSharedDomain, histSeries, currentBucketSec);
             historyChart.data.labels = histLabels;
             historyChart.data.datasets[0].data = histValues;
             historyChart.update();
@@ -3337,9 +3854,19 @@
             for (let i = 0; i < mouseHist.length; i++) {
                 mouseValues[i] = pxToMeters(mouseHist[i].count);
             }
+            mouseChart.options.timeScale = buildSeriesTimeScale(currentSharedDomain, mouseHist, currentBucketSec);
             mouseChart.data.labels = mouseLabels;
             mouseChart.data.datasets[0].data = mouseValues;
             mouseChart.update();
+
+            if (lastVCStatsKey === lastStatsKey) {
+                callDailyChart.options.timeScale = buildSeriesTimeScale(
+                    currentSharedDomain,
+                    lastCallTimelinePoints,
+                    currentCallBucketSec
+                );
+                callDailyChart.update('none');
+            }
 
             renderTopKeys(data);
             if (opts.updateCalendar) {
@@ -3409,12 +3936,16 @@
 
             const tlLabels = new Array(timelinePoints.length);
             const tlValues = new Array(timelinePoints.length);
-            const useTimeFmt = currentCallBucketSec <= 3600;
             for (let i = 0; i < timelinePoints.length; i++) {
-                const ms = timelinePoints[i].time * 1000;
-                tlLabels[i] = useTimeFmt ? fmtTimeShort.format(ms) : fmtMonthDay.format(ms);
+                tlLabels[i] = formatHistoryBucketLabel(timelinePoints[i].time, currentCallBucketSec, targetRange);
                 tlValues[i] = timelinePoints[i].count;
             }
+
+            const domainForVC = (lastStatsKey === lastVCStatsKey && currentSharedDomain)
+                ? currentSharedDomain
+                : buildSharedDomain(targetRange, [], (RANGE_META[targetRange] || RANGE_META['24h']).bucketSec);
+            lastCallTimelinePoints = timelinePoints;
+            callDailyChart.options.timeScale = buildSeriesTimeScale(domainForVC, timelinePoints, currentCallBucketSec);
             callDailyChart.data.labels = tlLabels;
             callDailyChart.data.datasets[0].data = tlValues;
             callDailyChart.update();
@@ -3772,6 +4303,7 @@
         function setRange(range) {
             if (!RANGE_META[range] || range === currentRange) return;
             pauseAndAbortPrefetch();
+            clearSyncHover();
             currentRange = range;
             requestGeneration += 1;
             if (statsAbortController) statsAbortController.abort();
@@ -3902,7 +4434,23 @@
             }
         });
 
+        window.addEventListener('blur', () => {
+            clearSyncHover();
+            hideFloatingTooltip();
+        });
+
+        document.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Escape') {
+                clearSyncHover();
+                hideFloatingTooltip();
+            }
+        });
+
         /* Boot */
+        currentSharedDomain = buildSharedDomain(currentRange, [], RANGE_META[currentRange].bucketSec);
+        historyChart.options.timeScale = buildSeriesTimeScale(currentSharedDomain, [], currentBucketSec);
+        mouseChart.options.timeScale = buildSeriesTimeScale(currentSharedDomain, [], currentBucketSec);
+        callDailyChart.options.timeScale = buildSeriesTimeScale(currentSharedDomain, [], currentCallBucketSec);
         applyTheme(readStoredTheme(), false);
         syncRangeButtons();
         updateWindowSummary();

@@ -1,8 +1,8 @@
 /*!
  * BusyGraph Charts - Zero-dependency Canvas 2D chart renderer.
  * Supports line, vertical bar, and horizontal bar charts with HiDPI scaling,
- * ResizeObserver responsiveness, automatic label thinning, empty-state plots,
- * unit-aware ticks/tooltips, pointer hover, and keyboard inspection.
+ * ResizeObserver responsiveness, shared timeScale domain/tick alignment,
+ * synchronized cross-chart hover, unit-aware ticks/tooltips, and keyboard inspection.
  */
 (function (root) {
     'use strict';
@@ -22,6 +22,12 @@
             return val.toFixed(1);
         }
         return parseFloat(val.toFixed(2)).toString();
+    }
+
+    function formatLocalDayKeyFromUnix(unixSeconds) {
+        if (!Number.isFinite(unixSeconds)) return '';
+        const d = new Date(unixSeconds * 1000);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     }
 
     function computeNiceScale(values, targetTicks) {
@@ -213,6 +219,26 @@
         return lines;
     }
 
+    function selectTimeTickStride(positionedTicks, minGapPx) {
+        const m = positionedTicks.length;
+        if (m <= 1) return 1;
+        const gap = typeof minGapPx === 'number' ? minGapPx : 8;
+        for (let stride = 1; stride < m; stride++) {
+            let fits = true;
+            let prevRight = -Infinity;
+            for (let i = 0; i < m; i += stride) {
+                const t = positionedTicks[i];
+                if (t.clampedX - t.halfW < prevRight + gap) {
+                    fits = false;
+                    break;
+                }
+                prevRight = t.clampedX + t.halfW;
+            }
+            if (fits) return stride;
+        }
+        return m;
+    }
+
     class Chart {
         constructor(target, config) {
             const isCtx = target && typeof target.fillRect === 'function' && target.canvas;
@@ -240,8 +266,15 @@
             this.options = this.config.options;
 
             this._hoverIndex = -1;
+            this._externalHover = null;
+            this._resolvedExternal = null;
             this._destroyed = false;
             this._lastLayout = null;
+            this._baseCanvas = (typeof document !== 'undefined' && typeof document.createElement === 'function')
+                ? document.createElement('canvas')
+                : null;
+            this._baseValid = false;
+            this._lastViewport = null;
             this._resizeObserver = null;
             this._boundResize = null;
 
@@ -268,6 +301,7 @@
                 if (typeof ResizeObserver === 'function' && observeTarget) {
                     this._resizeObserver = new ResizeObserver(() => {
                         if (!this._destroyed) {
+                            this._baseValid = false;
                             this._render();
                         }
                     });
@@ -275,6 +309,7 @@
                 } else if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
                     this._boundResize = () => {
                         if (!this._destroyed) {
+                            this._baseValid = false;
                             this._render();
                         }
                     };
@@ -286,6 +321,12 @@
             this._render();
         }
 
+        getPlotFrame() {
+            return (this._lastLayout && this._lastLayout.frame)
+                ? Object.assign({}, this._lastLayout.frame)
+                : null;
+        }
+
         update(_mode) {
             if (this._destroyed) return;
             this.config.data = this.data;
@@ -294,7 +335,44 @@
             if (this._hoverIndex >= labels.length) {
                 this._hoverIndex = -1;
             }
+            this._baseValid = false;
             this._render();
+        }
+
+        setExternalHover(targetOrNull) {
+            if (this._destroyed) return;
+            let nextTarget = null;
+            if (typeof targetOrNull === 'number' && Number.isFinite(targetOrNull)) {
+                nextTarget = { ts: targetOrNull, dayKey: formatLocalDayKeyFromUnix(targetOrNull) };
+            } else if (targetOrNull && typeof targetOrNull === 'object') {
+                const ts = typeof targetOrNull.ts === 'number' ? targetOrNull.ts : NaN;
+                const dayKey = typeof targetOrNull.dayKey === 'string' && targetOrNull.dayKey
+                    ? targetOrNull.dayKey
+                    : formatLocalDayKeyFromUnix(ts);
+                if (Number.isFinite(ts) || dayKey) {
+                    nextTarget = {
+                        ts,
+                        dayKey,
+                        minuteOfDay: typeof targetOrNull.minuteOfDay === 'number' ? targetOrNull.minuteOfDay : null,
+                    };
+                }
+            }
+
+            this._externalHover = nextTarget;
+            const nextResolved = this._resolveExternalAgainstLayout(nextTarget, this._lastLayout);
+            const prevResolved = this._resolvedExternal;
+
+            const same =
+                (prevResolved === null && nextResolved === null) ||
+                (prevResolved !== null &&
+                    nextResolved !== null &&
+                    prevResolved.index === nextResolved.index &&
+                    Math.abs(prevResolved.x - nextResolved.x) < 0.25);
+
+            this._resolvedExternal = nextResolved;
+            if (!same && this._hoverIndex === -1) {
+                this._repaintOverlayOnly();
+            }
         }
 
         destroy() {
@@ -318,6 +396,8 @@
             if (this.canvas.__busygraphChart === this) {
                 delete this.canvas.__busygraphChart;
             }
+            this._baseCanvas = null;
+            this._baseValid = false;
             if (this.ctx && typeof this.ctx.clearRect === 'function') {
                 this.ctx.setTransform(1, 0, 0, 1, 0, 0);
                 this.ctx.clearRect(0, 0, this.canvas.width || 0, this.canvas.height || 0);
@@ -351,10 +431,17 @@
             const pixelW = Math.max(1, Math.round(cssW * dpr));
             const pixelH = Math.max(1, Math.round(cssH * dpr));
 
-            if (this.canvas.width !== pixelW) this.canvas.width = pixelW;
-            if (this.canvas.height !== pixelH) this.canvas.height = pixelH;
+            if (this.canvas.width !== pixelW) {
+                this.canvas.width = pixelW;
+                this._baseValid = false;
+            }
+            if (this.canvas.height !== pixelH) {
+                this.canvas.height = pixelH;
+                this._baseValid = false;
+            }
 
-            return { cssW, cssH, dpr };
+            this._lastViewport = { cssW, cssH, dpr, pixelW, pixelH };
+            return this._lastViewport;
         }
 
         _resolveStyle() {
@@ -366,7 +453,13 @@
             const xFontSize = (xTicks.font && xTicks.font.size) || 11;
             const yFontSize = (yTicks.font && yTicks.font.size) || 11;
             const plugins = (this.options && this.options.plugins) || {};
+            const layoutOpts = (this.options && this.options.layout) || {};
             const rawEmptyText = typeof plugins.emptyText === 'string' ? plugins.emptyText.trim() : '';
+            const tooltip = plugins.tooltip || {};
+            const syncHover = plugins.syncHover || {};
+
+            const fixedPadLeft = Number(layoutOpts.fixedPadLeft ?? (this.options && this.options.fixedPadLeft)) || 0;
+            const fixedPadRight = Number(layoutOpts.fixedPadRight ?? (this.options && this.options.fixedPadRight)) || 0;
 
             return {
                 xTickColor: xTicks.color || '#55657a',
@@ -381,19 +474,31 @@
                 yMaxTicksLimit: yTicks.maxTicksLimit || 0,
                 xFontSize: xFontSize,
                 yFontSize: yFontSize,
+                fixedPadLeft: fixedPadLeft > 0 ? fixedPadLeft : 0,
+                fixedPadRight: fixedPadRight > 0 ? fixedPadRight : 0,
                 emptyText: rawEmptyText,
-                tooltip: plugins.tooltip || {},
+                tooltip: tooltip,
+                syncLineColor: syncHover.lineColor || tooltip.titleColor || '#0f1724',
+                syncHaloColor: syncHover.haloColor || tooltip.backgroundColor || '#ffffff',
             };
+        }
+
+        _resolveTimeScale() {
+            const ts = this.options && this.options.timeScale;
+            if (!ts || typeof ts !== 'object') return null;
+            if (ts.isDaySlots && Number(ts.totalSlots) > 0) {
+                return ts;
+            }
+            if (Number.isFinite(ts.domainStart) && Number.isFinite(ts.domainEnd) && ts.domainEnd > ts.domainStart) {
+                return ts;
+            }
+            return null;
         }
 
         _render() {
             if (this._destroyed) return;
-            const { cssW, cssH, dpr } = this._measureViewport();
-            const ctx = this.ctx;
-
-            ctx.setTransform(1, 0, 0, 1, 0, 0);
-            ctx.scale(dpr, dpr);
-            ctx.clearRect(0, 0, cssW, cssH);
+            const vp = this._measureViewport();
+            const { cssW, cssH, dpr, pixelW, pixelH } = vp;
 
             const labels = (this.data && Array.isArray(this.data.labels)) ? this.data.labels : [];
             const datasets = (this.data && Array.isArray(this.data.datasets)) ? this.data.datasets : [];
@@ -401,28 +506,77 @@
             const rawValues = Array.isArray(dataset.data) ? dataset.data : [];
             const count = labels.length;
             const values = new Array(count);
+            let allZero = true;
             for (let i = 0; i < count; i++) {
                 const v = Number(rawValues[i]);
-                values[i] = Number.isFinite(v) ? Math.max(0, v) : 0;
+                const clean = Number.isFinite(v) ? Math.max(0, v) : 0;
+                values[i] = clean;
+                if (clean > 0) allZero = false;
             }
 
             const chartType = (this.config && this.config.type) || 'line';
             const isHorizontal = chartType === 'bar' && Boolean(this.options && this.options.indexAxis === 'y');
             const style = this._resolveStyle();
+            const timeScale = isHorizontal ? null : this._resolveTimeScale();
 
-            if (style.emptyText && (count === 0 || values.every((v) => v <= 0))) {
+            // Non-timeScale charts keep exact empty-state box behavior (mini.html, Top Keys, Call Time by App).
+            if (!timeScale && style.emptyText && (count === 0 || allZero)) {
                 this._hoverIndex = -1;
+                this._resolvedExternal = null;
+                this._baseValid = false;
+                const ctx = this.ctx;
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+                ctx.scale(dpr, dpr);
+                ctx.clearRect(0, 0, cssW, cssH);
                 this._renderEmptyState(ctx, cssW, cssH, chartType, isHorizontal, style);
                 return;
             }
 
-            if (isHorizontal) {
-                this._renderHorizontalBar(ctx, cssW, cssH, labels, values, dataset, style);
-            } else if (chartType === 'bar') {
-                this._renderVerticalBar(ctx, cssW, cssH, labels, values, dataset, style);
-            } else {
-                this._renderLine(ctx, cssW, cssH, labels, values, dataset, style);
+            let drawCtx = this.ctx;
+            const useBaseBuffer = Boolean(this._baseCanvas && typeof this._baseCanvas.getContext === 'function');
+            if (useBaseBuffer) {
+                if (this._baseCanvas.width !== pixelW) this._baseCanvas.width = pixelW;
+                if (this._baseCanvas.height !== pixelH) this._baseCanvas.height = pixelH;
+                drawCtx = this._baseCanvas.getContext('2d');
             }
+
+            drawCtx.setTransform(1, 0, 0, 1, 0, 0);
+            drawCtx.clearRect(0, 0, pixelW, pixelH);
+            drawCtx.scale(dpr, dpr);
+
+            if (isHorizontal) {
+                this._renderHorizontalBarBase(drawCtx, cssW, cssH, labels, values, dataset, style);
+            } else if (chartType === 'bar') {
+                this._renderVerticalBarBase(drawCtx, cssW, cssH, labels, values, allZero, dataset, style, timeScale);
+            } else {
+                this._renderLineBase(drawCtx, cssW, cssH, labels, values, allZero, dataset, style, timeScale);
+            }
+
+            this._baseValid = useBaseBuffer;
+            this._resolvedExternal = this._resolveExternalAgainstLayout(this._externalHover, this._lastLayout);
+            this._paintComposite(vp);
+        }
+
+        _repaintOverlayOnly() {
+            if (this._destroyed) return;
+            if (!this._baseValid || !this._lastViewport || !this._lastLayout) {
+                this._render();
+                return;
+            }
+            this._paintComposite(this._lastViewport);
+        }
+
+        _paintComposite(vp) {
+            const { cssW, cssH, dpr, pixelW, pixelH } = vp;
+            const ctx = this.ctx;
+            if (this._baseValid && this._baseCanvas) {
+                ctx.setTransform(1, 0, 0, 1, 0, 0);
+                ctx.clearRect(0, 0, pixelW, pixelH);
+                ctx.drawImage(this._baseCanvas, 0, 0);
+                ctx.scale(dpr, dpr);
+            }
+            if (!this._lastLayout || this._lastLayout.isEmpty) return;
+            this._drawInteractiveOverlay(ctx, cssW, cssH, this._lastLayout);
         }
 
         _renderEmptyState(ctx, cssW, cssH, chartType, isHorizontal, style) {
@@ -484,6 +638,22 @@
             };
         }
 
+        _drawInPlotEmptyNote(ctx, frame, style) {
+            if (!style.emptyText) return;
+            ctx.save();
+            ctx.font = `500 12px ${DEFAULT_FONT_FAMILY}`;
+            ctx.fillStyle = style.yTickColor;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            const lines = wrapTextLines(ctx, style.emptyText, Math.max(40, frame.plotW - 28));
+            const lineHeight = 17;
+            const startY = frame.plotTop + frame.plotH / 2 - ((lines.length - 1) * lineHeight) / 2;
+            for (let i = 0; i < lines.length; i++) {
+                ctx.fillText(lines[i], frame.plotLeft + frame.plotW / 2, startY + i * lineHeight);
+            }
+            ctx.restore();
+        }
+
         _formatCategoryX(labels, idx, style) {
             const raw = labels[idx];
             if (style.xTickCallback) {
@@ -540,9 +710,11 @@
             }
 
             const padTop = 10;
-            const padRight = 12;
+            const padRight = style.fixedPadRight > 0 ? style.fixedPadRight : 12;
             const padBottom = Math.max(22, style.xFontSize + 12);
-            const padLeft = Math.ceil(maxYWidth) + 12;
+            const padLeft = style.fixedPadLeft > 0
+                ? Math.max(style.fixedPadLeft, Math.ceil(maxYWidth) + 10)
+                : (Math.ceil(maxYWidth) + 12);
 
             const plotLeft = padLeft;
             const plotTop = padTop;
@@ -609,7 +781,94 @@
             }
         }
 
-        _renderLine(ctx, cssW, cssH, labels, values, dataset, style) {
+        _drawTimeScaleTicks(ctx, cssW, frame, timeScale, style) {
+            const rawTicks = Array.isArray(timeScale.ticks) ? timeScale.ticks : [];
+            if (rawTicks.length === 0) return [];
+
+            ctx.font = `${style.xFontSize}px ${DEFAULT_FONT_FAMILY}`;
+            ctx.textBaseline = 'top';
+
+            const span = Math.max(1e-6, (timeScale.domainEnd || 0) - (timeScale.domainStart || 0));
+            const positioned = [];
+
+            for (let i = 0; i < rawTicks.length; i++) {
+                const tk = rawTicks[i];
+                if (!tk) continue;
+                let frac;
+                if (typeof tk.frac === 'number' && Number.isFinite(tk.frac)) {
+                    frac = tk.frac;
+                } else if (typeof tk.ts === 'number' && Number.isFinite(tk.ts)) {
+                    frac = (tk.ts - timeScale.domainStart) / span;
+                } else {
+                    continue;
+                }
+                if (frac < -1e-6 || frac > 1 + 1e-6) continue;
+                const x = frame.plotLeft + clamp(frac, 0, 1) * frame.plotW;
+                const text = String(tk.label ?? '');
+                const halfW = ctx.measureText(text).width / 2;
+                const clampedX = clamp(x, halfW + 2, cssW - halfW - 2);
+                positioned.push({ x, clampedX, halfW, text, ts: tk.ts, frac });
+            }
+
+            const stride = selectTimeTickStride(positioned, 8);
+            const drawn = [];
+            for (let i = 0; i < positioned.length; i += stride) {
+                const t = positioned[i];
+                const crispX = Math.round(t.x) + 0.5;
+
+                ctx.strokeStyle = style.xGridColor;
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(crispX, frame.plotTop);
+                ctx.lineTo(crispX, frame.plotBottom);
+                ctx.stroke();
+
+                ctx.fillStyle = style.xTickColor;
+                ctx.textAlign = 'center';
+                ctx.fillText(t.text, t.clampedX, frame.plotBottom + 6);
+                drawn.push(t);
+            }
+            return drawn;
+        }
+
+        _computeTimeScaleItemSlot(i, frame, timeScale) {
+            const timestamps = Array.isArray(timeScale.timestamps) ? timeScale.timestamps : [];
+            const bucketEnds = Array.isArray(timeScale.bucketEnds) ? timeScale.bucketEnds : [];
+            const dayKeys = Array.isArray(timeScale.dayKeys) ? timeScale.dayKeys : [];
+            const rawStart = Number(timestamps[i]);
+            const rawEnd = Number(bucketEnds[i]);
+            const dayKey = dayKeys[i] ? String(dayKeys[i]) : formatLocalDayKeyFromUnix(rawStart);
+
+            if (timeScale.isDaySlots && Number(timeScale.totalSlots) > 0) {
+                const slotFracs = Array.isArray(timeScale.slotFracs) ? timeScale.slotFracs : null;
+                const sf = slotFracs && slotFracs[i] ? slotFracs[i] : null;
+                if (!sf || !(sf.f1 > sf.f0) || sf.f1 <= 0 || sf.f0 >= 1) {
+                    return { visible: false, x0: frame.plotLeft, x1: frame.plotLeft, cx: frame.plotLeft, tStart: rawStart, tEnd: rawEnd, tsMid: rawStart, dayKey };
+                }
+                const f0 = clamp(sf.f0, 0, 1);
+                const f1 = clamp(sf.f1, 0, 1);
+                const x0 = frame.plotLeft + f0 * frame.plotW;
+                const x1 = frame.plotLeft + f1 * frame.plotW;
+                const cx = (x0 + x1) * 0.5;
+                const tsMid = Number.isFinite(rawStart) && Number.isFinite(rawEnd) ? (rawStart + rawEnd) * 0.5 : rawStart;
+                return { visible: true, x0, x1, cx, tStart: rawStart, tEnd: rawEnd, tsMid, dayKey };
+            }
+
+            const span = Math.max(1e-6, timeScale.domainEnd - timeScale.domainStart);
+            if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd) || rawEnd <= timeScale.domainStart || rawStart >= timeScale.domainEnd) {
+                return { visible: false, x0: frame.plotLeft, x1: frame.plotLeft, cx: frame.plotLeft, tStart: rawStart, tEnd: rawEnd, tsMid: rawStart, dayKey };
+            }
+
+            const t0 = clamp(rawStart, timeScale.domainStart, timeScale.domainEnd);
+            const t1 = clamp(rawEnd, timeScale.domainStart, timeScale.domainEnd);
+            const x0 = frame.plotLeft + ((t0 - timeScale.domainStart) / span) * frame.plotW;
+            const x1 = frame.plotLeft + ((t1 - timeScale.domainStart) / span) * frame.plotW;
+            const cx = (x0 + x1) * 0.5;
+            const tsMid = (t0 + t1) * 0.5;
+            return { visible: x1 > x0, x0, x1, cx, tStart: rawStart, tEnd: rawEnd, tsMid, dayKey };
+        }
+
+        _renderLineBase(ctx, cssW, cssH, labels, values, allZero, dataset, style, timeScale) {
             const targetYTicks = clamp(Math.floor(cssH / 38), 3, 6);
             const yScale = computeNiceScale(values, style.yMaxTicksLimit || targetYTicks);
             const frame = this._drawCartesianFrame(ctx, cssW, cssH, yScale, style);
@@ -617,27 +876,55 @@
 
             const points = new Array(n);
             const xPositions = new Array(n);
-            for (let i = 0; i < n; i++) {
-                const x = n === 1
-                    ? frame.plotLeft + frame.plotW / 2
-                    : frame.plotLeft + (i / (n - 1)) * frame.plotW;
-                const y = frame.plotBottom - (values[i] / yScale.max) * frame.plotH;
-                xPositions[i] = x;
-                points[i] = { x, y, value: values[i], label: labels[i] };
+            let visibleXIndices = [];
+            let drawnTimeTicks = [];
+
+            if (timeScale) {
+                for (let i = 0; i < n; i++) {
+                    const slot = this._computeTimeScaleItemSlot(i, frame, timeScale);
+                    const y = frame.plotBottom - (values[i] / yScale.max) * frame.plotH;
+                    xPositions[i] = slot.cx;
+                    points[i] = {
+                        x: slot.cx,
+                        cx: slot.cx,
+                        x0: slot.x0,
+                        x1: slot.x1,
+                        y,
+                        value: values[i],
+                        label: labels[i],
+                        visible: slot.visible,
+                        tStart: slot.tStart,
+                        tEnd: slot.tEnd,
+                        tsMid: slot.tsMid,
+                        dayKey: slot.dayKey,
+                    };
+                }
+                drawnTimeTicks = this._drawTimeScaleTicks(ctx, cssW, frame, timeScale, style);
+            } else {
+                for (let i = 0; i < n; i++) {
+                    const x = n === 1
+                        ? frame.plotLeft + frame.plotW / 2
+                        : frame.plotLeft + (i / (n - 1)) * frame.plotW;
+                    const y = frame.plotBottom - (values[i] / yScale.max) * frame.plotH;
+                    xPositions[i] = x;
+                    points[i] = { x, cx: x, x0: x, x1: x, y, value: values[i], label: labels[i], visible: true };
+                }
+                visibleXIndices = this._selectCategoryIndices(
+                    ctx,
+                    labels,
+                    frame.plotW,
+                    style.xFontSize,
+                    style.xMaxTicksLimit,
+                    xPositions,
+                    style
+                );
+                this._drawXLabelsAndGrid(ctx, cssW, labels, visibleXIndices, xPositions, frame, style);
             }
 
-            const visibleXIndices = this._selectCategoryIndices(
-                ctx,
-                labels,
-                frame.plotW,
-                style.xFontSize,
-                style.xMaxTicksLimit,
-                xPositions,
-                style
-            );
-            this._drawXLabelsAndGrid(ctx, cssW, labels, visibleXIndices, xPositions, frame, style);
-
-            if (n > 0) {
+            if (timeScale && (n === 0 || allZero)) {
+                this._drawInPlotEmptyNote(ctx, frame, style);
+            } else if (n > 0) {
+                const visiblePts = timeScale ? points.filter((p) => p.visible) : points;
                 const tension = typeof dataset.tension === 'number' ? dataset.tension : 0.25;
                 const strokeColor = dataset.borderColor || '#2563eb';
                 const fillColor = dataset.backgroundColor || 'rgba(37, 99, 235, 0.14)';
@@ -648,19 +935,19 @@
                 ctx.rect(frame.plotLeft, frame.plotTop - 2, frame.plotW, frame.plotH + 4);
                 ctx.clip();
 
-                if (dataset.fill && n >= 2) {
+                if (dataset.fill && visiblePts.length >= 2) {
                     ctx.beginPath();
-                    traceMonotonePath(ctx, points, tension);
-                    ctx.lineTo(points[n - 1].x, frame.plotBottom);
-                    ctx.lineTo(points[0].x, frame.plotBottom);
+                    traceMonotonePath(ctx, visiblePts, tension);
+                    ctx.lineTo(visiblePts[visiblePts.length - 1].x, frame.plotBottom);
+                    ctx.lineTo(visiblePts[0].x, frame.plotBottom);
                     ctx.closePath();
                     ctx.fillStyle = fillColor;
                     ctx.fill();
                 }
 
-                if (n >= 2) {
+                if (visiblePts.length >= 2) {
                     ctx.beginPath();
-                    traceMonotonePath(ctx, points, tension);
+                    traceMonotonePath(ctx, visiblePts, tension);
                     ctx.strokeStyle = strokeColor;
                     ctx.lineWidth = lineWidth;
                     ctx.lineJoin = 'round';
@@ -671,50 +958,15 @@
 
                 const baseRadius = typeof dataset.pointRadius === 'number'
                     ? dataset.pointRadius
-                    : (n === 1 ? 3 : 0);
-                if (baseRadius > 0 || n === 1) {
-                    const r = Math.max(baseRadius, n === 1 ? 3 : 0);
+                    : (visiblePts.length === 1 ? 3 : 0);
+                if (baseRadius > 0 || visiblePts.length === 1) {
+                    const r = Math.max(baseRadius, visiblePts.length === 1 ? 3 : 0);
                     ctx.fillStyle = dataset.pointBackgroundColor || strokeColor;
-                    for (let i = 0; i < n; i++) {
+                    for (let i = 0; i < visiblePts.length; i++) {
                         ctx.beginPath();
-                        ctx.arc(points[i].x, points[i].y, r, 0, Math.PI * 2);
+                        ctx.arc(visiblePts[i].x, visiblePts[i].y, r, 0, Math.PI * 2);
                         ctx.fill();
                     }
-                }
-
-                if (this._hoverIndex >= 0 && this._hoverIndex < n) {
-                    const hp = points[this._hoverIndex];
-                    const hoverR = dataset.pointHoverRadius || 4;
-
-                    ctx.save();
-                    ctx.strokeStyle = style.xBorderColor;
-                    ctx.lineWidth = 1;
-                    ctx.beginPath();
-                    ctx.moveTo(Math.round(hp.x) + 0.5, frame.plotTop);
-                    ctx.lineTo(Math.round(hp.x) + 0.5, frame.plotBottom);
-                    ctx.stroke();
-
-                    ctx.beginPath();
-                    ctx.arc(hp.x, hp.y, hoverR, 0, Math.PI * 2);
-                    ctx.fillStyle = dataset.pointBackgroundColor || strokeColor;
-                    ctx.fill();
-                    ctx.lineWidth = 2;
-                    ctx.strokeStyle = style.tooltip.backgroundColor || '#ffffff';
-                    ctx.stroke();
-                    ctx.restore();
-
-                    this._drawTooltip(
-                        ctx,
-                        cssW,
-                        cssH,
-                        hp.x,
-                        hp.y - 10,
-                        hp.label,
-                        dataset.label,
-                        hp.value,
-                        this._hoverIndex,
-                        style.tooltip
-                    );
                 }
             }
 
@@ -726,11 +978,15 @@
                 yMax: yScale.max,
                 frame,
                 points,
+                dataset,
+                style,
+                timeScale,
+                drawnTimeTicks,
                 visibleXIndices,
             };
         }
 
-        _renderVerticalBar(ctx, cssW, cssH, labels, values, dataset, style) {
+        _renderVerticalBarBase(ctx, cssW, cssH, labels, values, allZero, dataset, style, timeScale) {
             const targetYTicks = clamp(Math.floor(cssH / 38), 3, 6);
             const yScale = computeNiceScale(values, style.yMaxTicksLimit || targetYTicks);
             const frame = this._drawCartesianFrame(ctx, cssW, cssH, yScale, style);
@@ -738,85 +994,108 @@
 
             const slotW = n > 0 ? frame.plotW / n : frame.plotW;
             const xPositions = new Array(n);
-            for (let i = 0; i < n; i++) {
-                xPositions[i] = frame.plotLeft + (i + 0.5) * slotW;
+            const bars = new Array(n);
+            let visibleXIndices = [];
+            let drawnTimeTicks = [];
+
+            if (timeScale) {
+                for (let i = 0; i < n; i++) {
+                    const slot = this._computeTimeScaleItemSlot(i, frame, timeScale);
+                    const val = values[i];
+                    const barH = slot.visible ? (val / yScale.max) * frame.plotH : 0;
+                    const slotSpan = Math.max(0, slot.x1 - slot.x0);
+                    let barW = 0;
+                    if (slot.visible) {
+                        if (slotSpan > 6) {
+                            const inset = Math.min(4.5, Math.max(0.8, slotSpan * 0.1));
+                            barW = Math.max(2, slotSpan - inset * 2);
+                        } else {
+                            barW = Math.max(1, slotSpan - (slotSpan > 2.5 ? 0.65 : (slotSpan > 1.3 ? 0.25 : 0.1)));
+                        }
+                    }
+                    const bx = clamp(slot.cx - barW / 2, frame.plotLeft, Math.max(frame.plotLeft, frame.plotRight - barW));
+                    const by = frame.plotBottom - barH;
+                    xPositions[i] = slot.cx;
+                    bars[i] = {
+                        x: bx,
+                        y: by,
+                        w: barW,
+                        h: barH,
+                        cx: slot.cx,
+                        x0: slot.x0,
+                        x1: slot.x1,
+                        value: val,
+                        label: labels[i],
+                        visible: slot.visible,
+                        tStart: slot.tStart,
+                        tEnd: slot.tEnd,
+                        tsMid: slot.tsMid,
+                        dayKey: slot.dayKey,
+                    };
+                }
+                drawnTimeTicks = this._drawTimeScaleTicks(ctx, cssW, frame, timeScale, style);
+            } else {
+                const defaultBarW = slotW > 6
+                    ? Math.min(42, slotW * 0.72)
+                    : Math.max(1, slotW - (slotW > 2.5 ? 0.8 : 0.2));
+                for (let i = 0; i < n; i++) {
+                    const cx = frame.plotLeft + (i + 0.5) * slotW;
+                    const x0 = frame.plotLeft + i * slotW;
+                    const x1 = x0 + slotW;
+                    const val = values[i];
+                    const barH = (val / yScale.max) * frame.plotH;
+                    xPositions[i] = cx;
+                    bars[i] = {
+                        x: cx - defaultBarW / 2,
+                        y: frame.plotBottom - barH,
+                        w: defaultBarW,
+                        h: barH,
+                        cx,
+                        x0,
+                        x1,
+                        value: val,
+                        label: labels[i],
+                        visible: true,
+                    };
+                }
+                visibleXIndices = this._selectCategoryIndices(
+                    ctx,
+                    labels,
+                    frame.plotW,
+                    style.xFontSize,
+                    style.xMaxTicksLimit,
+                    xPositions,
+                    style
+                );
+                this._drawXLabelsAndGrid(ctx, cssW, labels, visibleXIndices, xPositions, frame, style);
             }
 
-            const visibleXIndices = this._selectCategoryIndices(
-                ctx,
-                labels,
-                frame.plotW,
-                style.xFontSize,
-                style.xMaxTicksLimit,
-                xPositions,
-                style
-            );
-            this._drawXLabelsAndGrid(ctx, cssW, labels, visibleXIndices, xPositions, frame, style);
-
-            const bars = new Array(n);
-            if (n > 0) {
+            if (timeScale && (n === 0 || allZero)) {
+                this._drawInPlotEmptyNote(ctx, frame, style);
+            } else if (n > 0) {
                 const fillColor = dataset.backgroundColor || '#2563eb';
                 const borderColor = dataset.borderColor || '';
                 const borderWidth = dataset.borderWidth || 0;
                 const radius = dataset.borderRadius || 0;
-                const barW = slotW > 6
-                    ? Math.min(42, slotW * 0.72)
-                    : Math.max(1, slotW - (slotW > 2.5 ? 0.8 : 0.2));
 
+                ctx.fillStyle = fillColor;
                 for (let i = 0; i < n; i++) {
-                    const val = values[i];
-                    const barH = (val / yScale.max) * frame.plotH;
-                    const cx = xPositions[i];
-                    const bx = cx - barW / 2;
-                    const by = frame.plotBottom - barH;
-                    bars[i] = { x: bx, y: by, w: barW, h: barH, cx, value: val, label: labels[i] };
+                    const b = bars[i];
+                    if (!b.visible || b.h <= 0 || b.w <= 0) continue;
 
-                    if (this._hoverIndex === i) {
-                        ctx.save();
-                        ctx.strokeStyle = style.xBorderColor;
-                        ctx.lineWidth = 1;
-                        ctx.beginPath();
-                        ctx.moveTo(Math.round(cx) + 0.5, frame.plotTop);
-                        ctx.lineTo(Math.round(cx) + 0.5, frame.plotBottom);
-                        ctx.stroke();
-                        ctx.restore();
-                    }
-
-                    if (barH > 0) {
-                        drawRoundedRect(ctx, bx, by, barW, barH, radius, radius, 0, 0);
+                    if (radius > 0 && b.w > 2.4 && b.h > 1.5) {
+                        drawRoundedRect(ctx, b.x, b.y, b.w, b.h, radius, radius, 0, 0);
                         ctx.fillStyle = fillColor;
                         ctx.fill();
-
-                        if (borderWidth > 0 && borderColor && borderColor !== fillColor && barW >= 3) {
+                        if (borderWidth > 0 && borderColor && borderColor !== fillColor && b.w >= 3) {
                             ctx.strokeStyle = borderColor;
                             ctx.lineWidth = borderWidth;
                             ctx.stroke();
                         }
-
-                        if (this._hoverIndex === i) {
-                            ctx.save();
-                            ctx.globalAlpha = 0.2;
-                            ctx.fillStyle = borderColor || '#ffffff';
-                            ctx.fill();
-                            ctx.restore();
-                        }
+                    } else {
+                        ctx.fillStyle = fillColor;
+                        ctx.fillRect(b.x, b.y, b.w, Math.max(1, b.h));
                     }
-                }
-
-                if (this._hoverIndex >= 0 && this._hoverIndex < n) {
-                    const hb = bars[this._hoverIndex];
-                    this._drawTooltip(
-                        ctx,
-                        cssW,
-                        cssH,
-                        hb.cx,
-                        Math.min(hb.y, frame.plotBottom - 6) - 8,
-                        hb.label,
-                        dataset.label,
-                        hb.value,
-                        this._hoverIndex,
-                        style.tooltip
-                    );
                 }
             }
 
@@ -829,11 +1108,15 @@
                 slotW,
                 frame,
                 bars,
+                dataset,
+                style,
+                timeScale,
+                drawnTimeTicks,
                 visibleXIndices,
             };
         }
 
-        _renderHorizontalBar(ctx, cssW, cssH, labels, values, dataset, style) {
+        _renderHorizontalBarBase(ctx, cssW, cssH, labels, values, dataset, style) {
             const n = labels.length;
             const targetXTicks = clamp(Math.floor(cssW / 80), 3, 6);
             const xScale = computeNiceScale(values, style.xMaxTicksLimit || targetXTicks);
@@ -919,14 +1202,7 @@
                     const barW = (val / xScale.max) * plotW;
                     const bx = plotLeft;
                     const by = cy - barH / 2;
-                    bars[i] = { x: bx, y: by, w: barW, h: barH, cy, value: val, label: catLabels[i] };
-
-                    if (this._hoverIndex === i) {
-                        ctx.save();
-                        ctx.fillStyle = style.yGridColor;
-                        ctx.fillRect(plotLeft, plotTop + i * slotH, plotW, slotH);
-                        ctx.restore();
-                    }
+                    bars[i] = { x: bx, y: by, w: barW, h: barH, cy, value: val, label: catLabels[i], visible: true };
 
                     if (i % labelStep === 0) {
                         visibleYIndices.push(i);
@@ -945,31 +1221,7 @@
                             ctx.lineWidth = borderWidth;
                             ctx.stroke();
                         }
-
-                        if (this._hoverIndex === i) {
-                            ctx.save();
-                            ctx.globalAlpha = 0.2;
-                            ctx.fillStyle = borderColor || '#ffffff';
-                            ctx.fill();
-                            ctx.restore();
-                        }
                     }
-                }
-
-                if (this._hoverIndex >= 0 && this._hoverIndex < n) {
-                    const hb = bars[this._hoverIndex];
-                    this._drawTooltip(
-                        ctx,
-                        cssW,
-                        cssH,
-                        Math.min(plotRight - 8, hb.x + hb.w + 8),
-                        hb.cy - 8,
-                        hb.label,
-                        dataset.label,
-                        hb.value,
-                        this._hoverIndex,
-                        style.tooltip
-                    );
                 }
             }
 
@@ -982,8 +1234,350 @@
                 slotH,
                 frame,
                 bars,
+                dataset,
+                style,
+                timeScale: null,
                 visibleYIndices,
             };
+        }
+
+        _drawVerticalCrosshairBar(ctx, x, frame, style) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(x, frame.plotTop);
+            ctx.lineTo(x, frame.plotBottom);
+            ctx.strokeStyle = style.syncHaloColor;
+            ctx.globalAlpha = 0.68;
+            ctx.lineWidth = 3.2;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.moveTo(x, frame.plotTop);
+            ctx.lineTo(x, frame.plotBottom);
+            ctx.strokeStyle = style.syncLineColor;
+            ctx.globalAlpha = 0.84;
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        _formatSeriesBody(seriesLabel, value, titleText, index, tooltipOpts) {
+            if (typeof tooltipOpts.formatValue === 'function') {
+                const customVal = String(tooltipOpts.formatValue(value, titleText, index) ?? '');
+                if (
+                    !seriesLabel ||
+                    tooltipOpts.displaySeriesLabel === false ||
+                    customVal.toLowerCase().startsWith(String(seriesLabel).toLowerCase())
+                ) {
+                    return customVal;
+                }
+                return `${seriesLabel}: ${customVal}`;
+            }
+            const formattedVal = formatNumber(value);
+            return seriesLabel ? `${seriesLabel}: ${formattedVal}` : formattedVal;
+        }
+
+        _drawInlineSyncBadge(ctx, anchorX, frame, accentColor, seriesLabel, value, titleText, index, style) {
+            const tooltipOpts = style.tooltip || {};
+            const body = this._formatSeriesBody(seriesLabel, value, titleText, index, tooltipOpts);
+            const fullText = titleText ? `${titleText} · ${body}` : body;
+
+            ctx.save();
+            ctx.font = `600 11px ${DEFAULT_FONT_FAMILY}`;
+            const maxTextW = Math.max(48, frame.plotW - 34);
+            const display = truncateTextToWidth(ctx, fullText, maxTextW);
+            const textW = ctx.measureText(display).width;
+
+            const padX = 7;
+            const dotSpace = 11;
+            const badgeW = Math.ceil(textW + padX * 2 + dotSpace);
+            const badgeH = 20;
+            const badgeY = frame.plotTop + 4;
+
+            let badgeX = anchorX + 8;
+            if (badgeX + badgeW > frame.plotRight - 4) {
+                badgeX = anchorX - badgeW - 8;
+            }
+            badgeX = clamp(badgeX, frame.plotLeft + 4, Math.max(frame.plotLeft + 4, frame.plotRight - badgeW - 4));
+
+            drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, 5, 5, 5, 5);
+            ctx.fillStyle = tooltipOpts.backgroundColor || '#ffffff';
+            ctx.globalAlpha = 0.94;
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = tooltipOpts.borderColor || '#d6dde8';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.arc(badgeX + padX + 3, badgeY + badgeH / 2, 3, 0, Math.PI * 2);
+            ctx.fillStyle = accentColor || '#2563eb';
+            ctx.fill();
+
+            ctx.fillStyle = tooltipOpts.titleColor || '#121923';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(display, badgeX + padX + dotSpace, badgeY + badgeH / 2 + 0.5);
+            ctx.restore();
+        }
+
+        _drawInteractiveOverlay(ctx, cssW, cssH, layout) {
+            const { frame, dataset, style } = layout;
+
+            if (layout.isHorizontal) {
+                const n = layout.bars.length;
+                if (this._hoverIndex >= 0 && this._hoverIndex < n) {
+                    const hb = layout.bars[this._hoverIndex];
+                    const radius = dataset.borderRadius || 0;
+                    ctx.save();
+                    ctx.fillStyle = style.yGridColor;
+                    ctx.fillRect(frame.plotLeft, frame.plotTop + this._hoverIndex * layout.slotH, frame.plotW, layout.slotH);
+                    if (hb.w > 0) {
+                        drawRoundedRect(ctx, hb.x, hb.y, hb.w, hb.h, 0, radius, radius, 0);
+                        ctx.fillStyle = dataset.backgroundColor || '#2563eb';
+                        ctx.fill();
+                        ctx.globalAlpha = 0.22;
+                        ctx.fillStyle = dataset.borderColor || '#ffffff';
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                    this._drawTooltip(
+                        ctx,
+                        cssW,
+                        cssH,
+                        Math.min(frame.plotRight - 8, hb.x + hb.w + 8),
+                        hb.cy - 8,
+                        hb.label,
+                        dataset.label,
+                        hb.value,
+                        this._hoverIndex,
+                        style.tooltip
+                    );
+                }
+                return;
+            }
+
+            const items = layout.type === 'bar' ? layout.bars : layout.points;
+            const n = Array.isArray(items) ? items.length : 0;
+            const accent = dataset.borderColor || dataset.backgroundColor || '#2563eb';
+
+            // 1. Direct hover on this chart
+            if (this._hoverIndex >= 0 && this._hoverIndex < n) {
+                const item = items[this._hoverIndex];
+                if (!item || item.visible === false) return;
+                const cx = typeof item.cx === 'number' ? item.cx : item.x;
+
+                this._drawVerticalCrosshairBar(ctx, cx, frame, style);
+
+                if (layout.type === 'bar') {
+                    this._drawHighlightedVerticalBar(ctx, item, frame, dataset, style, cx);
+                    this._drawTooltip(
+                        ctx,
+                        cssW,
+                        cssH,
+                        cx,
+                        Math.min(item.y, frame.plotBottom - 6) - 8,
+                        item.label,
+                        dataset.label,
+                        item.value,
+                        this._hoverIndex,
+                        style.tooltip
+                    );
+                } else {
+                    const hoverR = dataset.pointHoverRadius || 4;
+                    ctx.save();
+                    ctx.beginPath();
+                    ctx.arc(item.x, item.y, hoverR, 0, Math.PI * 2);
+                    ctx.fillStyle = dataset.pointBackgroundColor || accent;
+                    ctx.fill();
+                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = style.tooltip.backgroundColor || '#ffffff';
+                    ctx.stroke();
+                    ctx.restore();
+
+                    this._drawTooltip(
+                        ctx,
+                        cssW,
+                        cssH,
+                        item.x,
+                        item.y - 10,
+                        item.label,
+                        dataset.label,
+                        item.value,
+                        this._hoverIndex,
+                        style.tooltip
+                    );
+                }
+                return;
+            }
+
+            // 2. External synchronized hover from peer time-series chart / heatmap
+            if (this._resolvedExternal) {
+                const ext = this._resolvedExternal;
+                this._drawVerticalCrosshairBar(ctx, ext.x, frame, style);
+
+                const item = ext.index >= 0 && ext.index < n ? items[ext.index] : null;
+                if (item && item.visible !== false) {
+                    if (layout.type === 'bar') {
+                        this._drawHighlightedVerticalBar(ctx, item, frame, dataset, style, ext.x);
+                    } else {
+                        const hoverR = dataset.pointHoverRadius || 4;
+                        ctx.save();
+                        ctx.beginPath();
+                        ctx.arc(item.x, item.y, hoverR, 0, Math.PI * 2);
+                        ctx.fillStyle = dataset.pointBackgroundColor || accent;
+                        ctx.fill();
+                        ctx.lineWidth = 2;
+                        ctx.strokeStyle = style.tooltip.backgroundColor || '#ffffff';
+                        ctx.stroke();
+                        ctx.restore();
+                    }
+                    this._drawInlineSyncBadge(
+                        ctx,
+                        ext.x,
+                        frame,
+                        accent,
+                        dataset.label,
+                        item.value,
+                        item.label,
+                        ext.index,
+                        style
+                    );
+                } else {
+                    this._drawInlineSyncBadge(
+                        ctx,
+                        ext.x,
+                        frame,
+                        accent,
+                        dataset.label,
+                        0,
+                        ext.fallbackLabel || '',
+                        -1,
+                        style
+                    );
+                }
+            }
+        }
+
+        _drawHighlightedVerticalBar(ctx, hb, frame, dataset, style, anchorX) {
+            const accent = dataset.backgroundColor || dataset.borderColor || '#2563eb';
+            const radius = dataset.borderRadius || 0;
+            ctx.save();
+            if (hb.h > 0 && hb.w > 0) {
+                if (radius > 0 && hb.w > 2.4 && hb.h > 1.5) {
+                    drawRoundedRect(ctx, hb.x, hb.y, hb.w, hb.h, radius, radius, 0, 0);
+                    ctx.globalAlpha = 0.24;
+                    ctx.fillStyle = '#ffffff';
+                    ctx.fill();
+                    ctx.globalAlpha = 0.9;
+                    ctx.strokeStyle = style.syncLineColor;
+                    ctx.lineWidth = 1.25;
+                    ctx.stroke();
+                } else {
+                    ctx.fillStyle = style.syncLineColor;
+                    ctx.globalAlpha = 0.85;
+                    ctx.fillRect(hb.x - 0.5, hb.y, Math.max(2, hb.w + 1), Math.min(3, hb.h));
+                }
+            }
+            const dotX = typeof anchorX === 'number'
+                ? clamp(anchorX, Math.min(hb.x0, hb.x1), Math.max(hb.x0, hb.x1))
+                : hb.cx;
+            const dotY = hb.h > 0 ? hb.y : frame.plotBottom;
+            ctx.globalAlpha = 1;
+            ctx.beginPath();
+            ctx.arc(dotX, dotY, 3.2, 0, Math.PI * 2);
+            ctx.fillStyle = accent;
+            ctx.fill();
+            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = style.tooltip.backgroundColor || '#ffffff';
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        _resolveExternalAgainstLayout(extTarget, layout) {
+            if (!extTarget || !layout || layout.isEmpty || layout.isHorizontal || !layout.timeScale) {
+                return null;
+            }
+            const tsCfg = layout.timeScale;
+            const frame = layout.frame;
+            const items = layout.type === 'bar' ? layout.bars : layout.points;
+            const n = Array.isArray(items) ? items.length : 0;
+
+            if (tsCfg.isDaySlots && Number(tsCfg.totalSlots) > 0) {
+                const targetDay = extTarget.dayKey || formatLocalDayKeyFromUnix(extTarget.ts);
+                if (!targetDay) return null;
+                let slotIdx = -1;
+                if (tsCfg.dayIndexMap && typeof tsCfg.dayIndexMap.get === 'function') {
+                    const found = tsCfg.dayIndexMap.get(targetDay);
+                    if (typeof found === 'number') slotIdx = found;
+                } else if (Array.isArray(tsCfg.allDayKeys)) {
+                    slotIdx = tsCfg.allDayKeys.indexOf(targetDay);
+                }
+                let itemIdx = -1;
+                for (let i = 0; i < n; i++) {
+                    if (items[i] && items[i].dayKey === targetDay) {
+                        itemIdx = i;
+                        break;
+                    }
+                }
+                if (slotIdx < 0 && itemIdx < 0) return null;
+                const x = slotIdx >= 0
+                    ? frame.plotLeft + ((slotIdx + 0.5) / tsCfg.totalSlots) * frame.plotW
+                    : items[itemIdx].cx;
+                return { x, index: itemIdx, fallbackLabel: targetDay };
+            }
+
+            const ts = extTarget.ts;
+            if (!Number.isFinite(ts) || ts < tsCfg.domainStart || ts > tsCfg.domainEnd) {
+                return null;
+            }
+            const span = Math.max(1e-6, tsCfg.domainEnd - tsCfg.domainStart);
+            const x = frame.plotLeft + ((ts - tsCfg.domainStart) / span) * frame.plotW;
+
+            let matchIdx = -1;
+            let nearestIdx = -1;
+            let nearestDist = Infinity;
+            for (let i = 0; i < n; i++) {
+                const it = items[i];
+                if (!it || it.visible === false) continue;
+                if (Number.isFinite(it.tStart) && Number.isFinite(it.tEnd) && ts >= it.tStart && ts < it.tEnd) {
+                    matchIdx = i;
+                    break;
+                }
+                const dist = Math.abs(x - it.cx);
+                if (dist < nearestDist) {
+                    nearestDist = dist;
+                    nearestIdx = i;
+                }
+            }
+            if (matchIdx < 0) matchIdx = nearestIdx;
+            return { x, index: matchIdx, fallbackLabel: '' };
+        }
+
+        _emitHoverChange() {
+            const cb = this.options && this.options.onHoverChange;
+            if (typeof cb !== 'function') return;
+            if (this._hoverIndex < 0 || !this._lastLayout || this._lastLayout.isEmpty || this._lastLayout.isHorizontal) {
+                cb(null);
+                return;
+            }
+            const layout = this._lastLayout;
+            const items = layout.type === 'bar' ? layout.bars : layout.points;
+            const item = items && items[this._hoverIndex];
+            if (!item || item.visible === false) {
+                cb(null);
+                return;
+            }
+            cb({
+                index: this._hoverIndex,
+                ts: typeof item.tsMid === 'number' ? item.tsMid : NaN,
+                tStart: item.tStart,
+                tEnd: item.tEnd,
+                dayKey: item.dayKey || '',
+                label: item.label,
+                value: item.value,
+                x: typeof item.cx === 'number' ? item.cx : item.x,
+            });
         }
 
         _drawTooltip(ctx, cssW, cssH, anchorX, anchorY, titleText, seriesLabel, value, index, tooltipOpts) {
@@ -995,22 +1589,7 @@
             const borderWidth = typeof tooltipOpts.borderWidth === 'number' ? tooltipOpts.borderWidth : 1;
 
             const title = String(titleText ?? '');
-            let body;
-            if (typeof tooltipOpts.formatValue === 'function') {
-                const customVal = String(tooltipOpts.formatValue(value, titleText, index) ?? '');
-                if (
-                    !seriesLabel ||
-                    tooltipOpts.displaySeriesLabel === false ||
-                    customVal.toLowerCase().startsWith(String(seriesLabel).toLowerCase())
-                ) {
-                    body = customVal;
-                } else {
-                    body = `${seriesLabel}: ${customVal}`;
-                }
-            } else {
-                const formattedVal = formatNumber(value);
-                body = seriesLabel ? `${seriesLabel}: ${formattedVal}` : formattedVal;
-            }
+            const body = this._formatSeriesBody(seriesLabel, value, titleText, index, tooltipOpts);
 
             ctx.save();
             ctx.font = `700 11px ${DEFAULT_FONT_FAMILY}`;
@@ -1052,6 +1631,24 @@
             ctx.restore();
         }
 
+        _findTimeScaleIndexAtX(mx, items) {
+            let nearestIdx = -1;
+            let nearestDist = Infinity;
+            for (let i = 0; i < items.length; i++) {
+                const it = items[i];
+                if (!it || it.visible === false) continue;
+                if (mx >= it.x0 && mx <= it.x1) {
+                    return i;
+                }
+                const dist = Math.abs(mx - it.cx);
+                if (dist < nearestDist) {
+                    nearestDist = dist;
+                    nearestIdx = i;
+                }
+            }
+            return nearestIdx;
+        }
+
         _handlePointerMove(ev) {
             if (this._destroyed || !this._lastLayout || this._lastLayout.isEmpty || !ev) return;
             const rect = typeof this.canvas.getBoundingClientRect === 'function'
@@ -1080,6 +1677,11 @@
                         0,
                         layout.bars.length - 1
                     );
+                } else if (layout.timeScale) {
+                    const items = layout.type === 'bar' ? layout.bars : layout.points;
+                    if (items && items.length > 0) {
+                        nextIdx = this._findTimeScaleIndexAtX(mx, items);
+                    }
                 } else if (layout.type === 'bar' && layout.bars.length > 0) {
                     nextIdx = clamp(
                         Math.floor((mx - frame.plotLeft) / layout.slotW),
@@ -1099,7 +1701,8 @@
 
             if (nextIdx !== this._hoverIndex) {
                 this._hoverIndex = nextIdx;
-                this._render();
+                this._repaintOverlayOnly();
+                this._emitHoverChange();
             }
         }
 
@@ -1111,7 +1714,8 @@
                 if (this._hoverIndex !== -1) {
                     if (typeof ev.preventDefault === 'function') ev.preventDefault();
                     this._hoverIndex = -1;
-                    this._render();
+                    this._repaintOverlayOnly();
+                    this._emitHoverChange();
                 }
                 return;
             }
@@ -1149,7 +1753,8 @@
 
             if (nextIdx !== this._hoverIndex) {
                 this._hoverIndex = nextIdx;
-                this._render();
+                this._repaintOverlayOnly();
+                this._emitHoverChange();
             }
         }
 
@@ -1157,11 +1762,13 @@
             if (this._destroyed) return;
             if (this._hoverIndex !== -1) {
                 this._hoverIndex = -1;
-                this._render();
+                this._repaintOverlayOnly();
+                this._emitHoverChange();
             }
         }
     }
 
+    Chart.selectTimeTickStride = selectTimeTickStride;
     root.Chart = Chart;
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = { Chart };
