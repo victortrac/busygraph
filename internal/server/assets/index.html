@@ -1553,9 +1553,21 @@
             if (rounded < 60) {
                 return `${rounded}m`;
             }
-            const h = Math.floor(rounded / 60);
+            const w = Math.floor(rounded / 10080);
+            const d = Math.floor((rounded % 10080) / 1440);
+            const h = Math.floor((rounded % 1440) / 60);
             const m = rounded % 60;
-            return `${h}h ${String(m).padStart(2, '0')}m`;
+
+            if (w === 0 && d === 0) {
+                return `${h}h ${String(m).padStart(2, '0')}m`;
+            }
+
+            const parts = [];
+            if (w > 0) parts.push(`${w}w`);
+            if (d > 0) parts.push(`${d}d`);
+            if (h > 0) parts.push(`${h}h`);
+            if (m > 0) parts.push(`${m}m`);
+            return parts.join(' ');
         }
 
         function pxToMeters(px) {
